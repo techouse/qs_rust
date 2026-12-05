@@ -50,7 +50,7 @@ pub(crate) fn merge(
                 let target = frame.target.take().expect("start frame target missing");
                 let source = frame.source.take().expect("start frame source missing");
 
-                if source.is_null_source() || source.is_undefined() {
+                if source.is_falsy_merge_source() {
                     finish_frame(&mut stack, &mut last_result, target);
                     continue;
                 }
@@ -110,21 +110,16 @@ pub(crate) fn merge(
                                             key,
                                             Node::scalar(crate::value::Value::Bool(true)),
                                         );
-                                    } else if !is_empty_legacy_scalar(&other) {
-                                        let result = limited_pair(
+                                        finish_frame(
+                                            &mut stack,
+                                            &mut last_result,
                                             Node::Object(entries),
-                                            other,
-                                            options,
-                                            false,
-                                        )?;
-                                        finish_frame(&mut stack, &mut last_result, result);
+                                        );
                                         continue;
                                     }
-                                    finish_frame(
-                                        &mut stack,
-                                        &mut last_result,
-                                        Node::Object(entries),
-                                    );
+                                    let result =
+                                        limited_pair(Node::Object(entries), other, options, false)?;
+                                    finish_frame(&mut stack, &mut last_result, result);
                                     continue;
                                 }
 
@@ -169,21 +164,20 @@ pub(crate) fn merge(
                                 if let Some(key) = legacy_scalar_merge_key(&other) {
                                     entries
                                         .insert(key, Node::scalar(crate::value::Value::Bool(true)));
-                                } else if !is_empty_legacy_scalar(&other) {
-                                    let result = limited_pair(
+                                    finish_frame(
+                                        &mut stack,
+                                        &mut last_result,
                                         Node::ConflictObject { entries, max_index },
-                                        other,
-                                        options,
-                                        false,
-                                    )?;
-                                    finish_frame(&mut stack, &mut last_result, result);
+                                    );
                                     continue;
                                 }
-                                finish_frame(
-                                    &mut stack,
-                                    &mut last_result,
+                                let result = limited_pair(
                                     Node::ConflictObject { entries, max_index },
-                                );
+                                    other,
+                                    options,
+                                    false,
+                                )?;
+                                finish_frame(&mut stack, &mut last_result, result);
                                 continue;
                             }
                         },
@@ -738,10 +732,6 @@ fn legacy_scalar_merge_key(node: &Node) -> Option<String> {
         Node::Value(crate::value::Value::String(text)) if !text.is_empty() => Some(text.clone()),
         _ => None,
     }
-}
-
-fn is_empty_legacy_scalar(node: &Node) -> bool {
-    matches!(node, Node::Value(crate::value::Value::String(text)) if text.is_empty())
 }
 
 #[cfg(test)]

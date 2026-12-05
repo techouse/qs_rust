@@ -1134,6 +1134,28 @@ fn qs_6_17_1_cases() -> Vec<DecodeParityCase> {
                 .with_charset(Charset::Iso88591)
                 .with_interpret_numeric_entities(true),
         ),
+        // Falsy empty-string merge source parity (including depth=0 wrapped-key collision)
+        node_parse_case(
+            "default strict merge ignores empty assigned scalar on object target",
+            "merging",
+            "a[b]=c&a=",
+            DecodeOptions::new(),
+        ),
+        node_parse_case(
+            "merge ignores empty assigned scalar on array and overflow targets",
+            "merging",
+            "a[]=1&a=&b[21]=x&b=",
+            DecodeOptions::new(),
+        ),
+        node_parse_case(
+            "depth zero wrapped key plus empty scalar ignores falsy merge source",
+            "merging",
+            "[a]=p+q&a=",
+            DecodeOptions::new()
+                .with_depth(0)
+                .with_duplicates(Duplicates::First)
+                .with_list_limit(0),
+        ),
     ]
 }
 
