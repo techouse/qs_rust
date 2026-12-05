@@ -210,8 +210,6 @@ pub fn assert_node_encode_matches(name: &str, value: &Value, options: &EncodeOpt
                 value: JsonValue::String(expected),
             },
         ) => {
-            let encoded = normalize_bracket_encoding(&encoded);
-            let expected = normalize_bracket_encoding(&expected);
             assert_eq!(encoded, expected, "{name}: encode mismatch");
         }
         (Err(error), NodeCaseResponse::Error { kind, message }) => {
@@ -380,6 +378,7 @@ fn format_name(format: Format) -> &'static str {
     match format {
         Format::Rfc3986 => "RFC3986",
         Format::Rfc1738 => "RFC1738",
+        Format::Whatwg => "WHATWG",
     }
 }
 
@@ -410,12 +409,4 @@ fn encode_error_kind(error: &EncodeError) -> &'static str {
     } else {
         "unknown"
     }
-}
-
-fn normalize_bracket_encoding(value: &str) -> String {
-    value
-        .replace("%5B", "[")
-        .replace("%5D", "]")
-        .replace("%5b", "[")
-        .replace("%5d", "]")
 }

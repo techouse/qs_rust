@@ -17,7 +17,6 @@ struct KeyPathInner {
     depth: usize,
     length: usize,
     materialized: OnceCell<String>,
-    dot_encoded: OnceCell<KeyPathNode>,
 }
 
 impl KeyPathNode {
@@ -29,12 +28,12 @@ impl KeyPathNode {
             depth: 1,
             length: raw.len(),
             materialized: OnceCell::new(),
-            dot_encoded: OnceCell::new(),
         }));
         let _ = node.0.materialized.set(raw);
         node
     }
 
+    #[cfg(test)]
     pub(crate) fn append(&self, segment: &str) -> Self {
         if segment.is_empty() {
             return self.clone();
@@ -64,61 +63,6 @@ impl KeyPathNode {
 
     pub(crate) fn append_empty_list_suffix(&self) -> Self {
         self.append_owned("[]".to_owned())
-    }
-
-    pub(crate) fn as_dot_encoded(&self, replacement: &str) -> Self {
-        if let Some(cached) = self.0.dot_encoded.get() {
-            return cached.clone();
-        }
-
-        let mut unresolved = Vec::new();
-        let mut current = Some(self.clone());
-        let mut base = None;
-
-        while let Some(node) = current {
-            if let Some(cached) = node.0.dot_encoded.get() {
-                base = Some(cached.clone());
-                break;
-            }
-            unresolved.push(node.clone());
-            current = node.0.parent.clone();
-        }
-
-        let mut encoded_parent = base;
-        for node in unresolved.into_iter().rev() {
-            let encoded_segment = if node.0.segment.contains('.') {
-                node.0.segment.replace('.', replacement)
-            } else {
-                node.0.segment.clone()
-            };
-
-            let encoded = match (encoded_parent.clone(), node.0.parent.as_ref()) {
-                (None, None) => {
-                    if encoded_segment == node.0.segment {
-                        node.clone()
-                    } else {
-                        Self::from_raw(encoded_segment)
-                    }
-                }
-                (Some(parent), Some(original_parent))
-                    if Rc::ptr_eq(&parent.0, &original_parent.0)
-                        && encoded_segment == node.0.segment =>
-                {
-                    node.clone()
-                }
-                (Some(parent), _) => parent.append(&encoded_segment),
-                (None, Some(_)) => Self::from_raw(encoded_segment),
-            };
-
-            let _ = node.0.dot_encoded.set(encoded.clone());
-            encoded_parent = Some(encoded);
-        }
-
-        self.0
-            .dot_encoded
-            .get()
-            .cloned()
-            .unwrap_or_else(|| self.clone())
     }
 
     pub(crate) fn materialize(&self) -> &str {
@@ -163,7 +107,6 @@ impl KeyPathNode {
             depth: self.0.depth + 1,
             segment,
             materialized: OnceCell::new(),
-            dot_encoded: OnceCell::new(),
         }))
     }
 }

@@ -6,7 +6,7 @@ use crate::options::{EncodeOptions, ListFormat};
 use crate::value::Value;
 
 use super::comma::encode_comma_array;
-use super::scalar::{encode_scalar_leaf, encoded_dot_escape, finalize_key_path};
+use super::scalar::{encode_scalar_leaf, finalize_empty_list_key};
 use super::{
     array_child_path, emit_part, ordered_array_indices, ordered_object_keys, raw_key_component,
 };
@@ -73,8 +73,8 @@ pub(super) fn encode_node_hot(
                     Value::Array(items) => {
                         if items.is_empty() {
                             if options.allow_empty_lists {
-                                let key_path = frame.path.append_empty_list_suffix();
-                                let part = finalize_key_path(key_path.materialize(), options);
+                                let part =
+                                    finalize_empty_list_key(frame.path.materialize(), options);
                                 emit_part(body, has_parts, &options.delimiter, &part);
                             }
                             continue;
@@ -118,12 +118,7 @@ pub(super) fn encode_node_hot(
                             child.map(|child| {
                                 let component = raw_key_component(key_text, options);
                                 let path = if options.allow_dots {
-                                    let base = if options.encode_dot_in_keys {
-                                        frame.path.as_dot_encoded(encoded_dot_escape(options))
-                                    } else {
-                                        frame.path.clone()
-                                    };
-                                    base.append_dot_component(&component)
+                                    frame.path.append_dot_component(&component)
                                 } else {
                                     frame.path.append_bracketed_component(&component)
                                 };

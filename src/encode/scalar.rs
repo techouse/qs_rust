@@ -30,7 +30,13 @@ pub(super) fn encode_scalar_leaf(
 
 pub(super) fn finalize_key_path(key: &str, options: &EncodeOptions) -> String {
     let key = key_token_text(key, options);
-    format_key_text(&key, options)
+    apply_format(format_key_text(&key, options), options.format)
+}
+
+pub(super) fn finalize_empty_list_key(key: &str, options: &EncodeOptions) -> String {
+    let mut formatted = finalize_key_path(key, options);
+    formatted.push_str("[]");
+    formatted
 }
 
 pub(super) fn finalize_key_only_fragment(key: &str, options: &EncodeOptions) -> String {
@@ -54,15 +60,29 @@ pub(super) fn joined_text_value(text: &str, options: &EncodeOptions) -> String {
 }
 
 pub(super) fn encode_string_or_raw(text: &str, options: &EncodeOptions) -> String {
-    if options.encode {
+    let encoded = if options.encode {
         encode_with_charset(text, options.charset, options.format)
     } else {
         text.to_owned()
-    }
+    };
+    apply_format(encoded, options.format)
 }
 
 pub(super) fn encode_key_only_fragment(key: &str, options: &EncodeOptions) -> String {
-    format_key_text(key, options)
+    apply_format(format_key_text(key, options), options.format)
+}
+
+fn apply_format(text: String, format: Format) -> String {
+    match format {
+        Format::Rfc3986 => text,
+        Format::Rfc1738 | Format::Whatwg => {
+            if text.contains("%20") {
+                text.replace("%20", "+")
+            } else {
+                text
+            }
+        }
+    }
 }
 
 pub(super) fn format_key_text(text: &str, options: &EncodeOptions) -> String {
@@ -103,17 +123,17 @@ pub(super) fn percent_encode_bytes(bytes: &[u8], format: Format) -> String {
 }
 
 fn append_encoded_byte(byte: u8, format: Format, output: &mut String) {
-    let is_alphanumeric = byte.is_ascii_alphanumeric();
-    let is_safe = matches!(byte, b'-' | b'.' | b'_' | b'~');
-    if is_alphanumeric
-        || is_safe
+    let is_safe = byte.is_ascii_alphanumeric()
+        || matches!(byte, b'-' | b'.' | b'_')
+        || (byte == b'~' && !matches!(format, Format::Whatwg))
         || (matches!(format, Format::Rfc1738) && matches!(byte, b'(' | b')'))
-    {
+        || (matches!(format, Format::Whatwg) && byte == b'*');
+    if is_safe {
         output.push(byte as char);
         return;
     }
 
-    if matches!(format, Format::Rfc1738) && byte == b' ' {
+    if matches!(format, Format::Rfc1738 | Format::Whatwg) && byte == b' ' {
         output.push('+');
         return;
     }

@@ -28,11 +28,14 @@ impl Charset {
 /// The percent-encoding flavor used when building query strings.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum Format {
-    /// Percent-encode spaces as `%20`.
+    /// Percent-encode spaces as `%20` (RFC 3986).
     #[default]
     Rfc3986,
-    /// Percent-encode spaces as `+`.
+    /// Percent-encode spaces as `+` and keep `(` and `)` unencoded (RFC 1738).
     Rfc1738,
+    /// WHATWG `application/x-www-form-urlencoded` (`URLSearchParams`) encoding:
+    /// spaces as `+`, `A-Za-z0-9-._*` unencoded, and `~`, `(`, `)` percent-encoded.
+    Whatwg,
 }
 
 /// The list notation used when encoding arrays.

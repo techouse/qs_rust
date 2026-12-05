@@ -616,6 +616,277 @@ fn percent_encoding_preserves_astral_characters_at_node_chunk_boundaries() {
     }
 }
 
+#[test]
+fn format_whatwg_utf8_matches_urlsearchparams_for_all_ascii_and_unicode() {
+    for byte in 0u8..=0x7Fu8 {
+        let ch = byte as char;
+        let encoded = percent_encode_bytes(&[byte], Format::Whatwg);
+        let expected = if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'*')
+        {
+            ch.to_string()
+        } else if byte == b' ' {
+            "+".to_owned()
+        } else {
+            format!("%{byte:02X}")
+        };
+        assert_eq!(
+            encoded, expected,
+            "WHATWG ASCII mismatch for byte 0x{byte:02X} ({ch:?})"
+        );
+    }
+
+    let sample = Value::Object([("a".to_owned(), Value::String("*~()@/_ +é😀".to_owned()))].into());
+    assert_eq!(
+        encode(&sample, &EncodeOptions::new().with_format(Format::Whatwg)).unwrap(),
+        "a=*%7E%28%29%40%2F_+%2B%C3%A9%F0%9F%98%80"
+    );
+    assert_eq!(
+        encode(&sample, &EncodeOptions::new().with_format(Format::Rfc3986)).unwrap(),
+        "a=%2A~%28%29%40%2F_%20%2B%C3%A9%F0%9F%98%80"
+    );
+    assert_eq!(
+        encode(&sample, &EncodeOptions::new().with_format(Format::Rfc1738)).unwrap(),
+        "a=%2A~()%40%2F_+%2B%C3%A9%F0%9F%98%80"
+    );
+
+    // Custom EncodeTokenEncoder receives Format::Whatwg.
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let capture = Arc::clone(&seen);
+    let custom = encode(
+        &Value::Object([("a".to_owned(), Value::String("b c".to_owned()))].into()),
+        &EncodeOptions::new()
+            .with_format(Format::Whatwg)
+            .with_encoder(Some(EncodeTokenEncoder::new(
+                move |token, charset, format| {
+                    capture.lock().unwrap().push((charset, format));
+                    match token {
+                        EncodeToken::Key(k) => k.to_owned(),
+                        EncodeToken::Value(Value::String(v)) => v.clone(),
+                        _ => String::new(),
+                    }
+                },
+            ))),
+    )
+    .unwrap();
+    assert_eq!(custom, "a=b+c");
+    assert_eq!(
+        *seen.lock().unwrap(),
+        vec![
+            (Charset::Utf8, Format::Whatwg),
+            (Charset::Utf8, Format::Whatwg)
+        ]
+    );
+}
+
+#[test]
+fn u8_iso88591_encodes_plus_as_percent_2b_and_round_trips() {
+    let value = Value::Object([("a+b".to_owned(), Value::String("c+d".to_owned()))].into());
+    let encoded = encode(
+        &value,
+        &EncodeOptions::new().with_charset(Charset::Iso88591),
+    )
+    .unwrap();
+    assert_eq!(encoded, "a%2Bb=c%2Bd");
+
+    let decoded = crate::decode(
+        &encoded,
+        &crate::DecodeOptions::new().with_charset(Charset::Iso88591),
+    )
+    .unwrap();
+    assert_eq!(decoded.get("a+b"), Some(&Value::String("c+d".to_owned())));
+}
+
+#[test]
+fn u9_comma_encode_values_only_respects_charset_format_and_skips_null() {
+    let value = Value::Object(
+        [(
+            "a".to_owned(),
+            Value::Array(vec![
+                Value::String("x y+z".to_owned()),
+                Value::Null,
+                Value::String("é".to_owned()),
+            ]),
+        )]
+        .into(),
+    );
+
+    // Default encode_values_only: false encodes joined commas as %2C.
+    assert_eq!(
+        encode(
+            &value,
+            &EncodeOptions::new().with_list_format(ListFormat::Comma),
+        )
+        .unwrap(),
+        "a=x%20y%2Bz%2C%2C%C3%A9"
+    );
+
+    // encode_values_only: true with Iso88591, Rfc1738, and Whatwg.
+    assert_eq!(
+        encode(
+            &value,
+            &EncodeOptions::new()
+                .with_list_format(ListFormat::Comma)
+                .with_encode_values_only(true)
+                .with_charset(Charset::Iso88591),
+        )
+        .unwrap(),
+        "a=x%20y%2Bz,,%E9"
+    );
+    assert_eq!(
+        encode(
+            &value,
+            &EncodeOptions::new()
+                .with_list_format(ListFormat::Comma)
+                .with_encode_values_only(true)
+                .with_format(Format::Rfc1738),
+        )
+        .unwrap(),
+        "a=x+y%2Bz,,%C3%A9"
+    );
+    assert_eq!(
+        encode(
+            &Value::Object(
+                [(
+                    "a".to_owned(),
+                    Value::Array(vec![
+                        Value::String("*~() ".to_owned()),
+                        Value::Null,
+                        Value::String("b".to_owned()),
+                    ]),
+                )]
+                .into(),
+            ),
+            &EncodeOptions::new()
+                .with_list_format(ListFormat::Comma)
+                .with_encode_values_only(true)
+                .with_format(Format::Whatwg),
+        )
+        .unwrap(),
+        "a=*%7E%28%29+,,b"
+    );
+
+    // Custom encoder is NOT invoked on Value::Null items in comma + encode_values_only mode.
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let capture = Arc::clone(&seen);
+    let custom = encode(
+        &value,
+        &EncodeOptions::new()
+            .with_list_format(ListFormat::Comma)
+            .with_encode_values_only(true)
+            .with_format(Format::Whatwg)
+            .with_encoder(Some(EncodeTokenEncoder::new(
+                move |token, charset, format| {
+                    capture
+                        .lock()
+                        .unwrap()
+                        .push((describe_token(token), charset, format));
+                    match token {
+                        EncodeToken::Value(Value::String(s)) => s.clone(),
+                        _ => "unexpected".to_owned(),
+                    }
+                },
+            ))),
+    )
+    .unwrap();
+    assert_eq!(custom, "a=x+y%2Bz,,%C3%A9");
+    assert_eq!(seen.lock().unwrap().len(), 2);
+}
+
+#[test]
+fn u13_allow_empty_lists_encodes_and_formats_prefix_across_all_paths() {
+    let cases = [
+        (
+            Value::Object([("a b".to_owned(), Value::Array(vec![]))].into()),
+            EncodeOptions::new().with_allow_empty_lists(true),
+            "a%20b[]",
+        ),
+        (
+            Value::Object([("a b".to_owned(), Value::Array(vec![]))].into()),
+            EncodeOptions::new()
+                .with_allow_empty_lists(true)
+                .with_format(Format::Rfc1738),
+            "a+b[]",
+        ),
+        (
+            Value::Object([("a b".to_owned(), Value::Array(vec![]))].into()),
+            EncodeOptions::new()
+                .with_allow_empty_lists(true)
+                .with_format(Format::Whatwg),
+            "a+b[]",
+        ),
+        (
+            Value::Object([("a&b=c".to_owned(), Value::Array(vec![]))].into()),
+            EncodeOptions::new().with_allow_empty_lists(true),
+            "a%26b%3Dc[]",
+        ),
+        (
+            Value::Object([("a%20b".to_owned(), Value::Array(vec![]))].into()),
+            EncodeOptions::new()
+                .with_allow_empty_lists(true)
+                .with_encode(false)
+                .with_format(Format::Rfc1738),
+            "a+b[]",
+        ),
+        (
+            Value::Object([("a%20b".to_owned(), Value::Array(vec![]))].into()),
+            EncodeOptions::new()
+                .with_allow_empty_lists(true)
+                .with_encode(false)
+                .with_format(Format::Whatwg),
+            "a+b[]",
+        ),
+        (
+            Value::Object([("a%20b".to_owned(), Value::Array(vec![]))].into()),
+            EncodeOptions::new()
+                .with_allow_empty_lists(true)
+                .with_encode_values_only(true)
+                .with_format(Format::Whatwg),
+            "a+b[]",
+        ),
+        (
+            Value::Object(
+                [(
+                    "a".to_owned(),
+                    Value::Object([("b c".to_owned(), Value::Array(vec![]))].into()),
+                )]
+                .into(),
+            ),
+            EncodeOptions::new()
+                .with_allow_empty_lists(true)
+                .with_format(Format::Whatwg),
+            "a%5Bb+c%5D[]",
+        ),
+        (
+            Value::Object(
+                [(
+                    "a".to_owned(),
+                    Value::Object([("b c".to_owned(), Value::Array(vec![]))].into()),
+                )]
+                .into(),
+            ),
+            EncodeOptions::new()
+                .with_allow_empty_lists(true)
+                .with_encode_values_only(true),
+            "a[b c][]",
+        ),
+    ];
+
+    for list_format in [
+        ListFormat::Indices,
+        ListFormat::Brackets,
+        ListFormat::Repeat,
+        ListFormat::Comma,
+    ] {
+        for (value, options, expected) in &cases {
+            let encoded = encode(value, &options.clone().with_list_format(list_format)).unwrap();
+            assert_eq!(
+                encoded, *expected,
+                "allow_empty_lists mismatch for {list_format:?}"
+            );
+        }
+    }
+}
+
 fn describe_token(token: EncodeToken<'_>) -> String {
     match token {
         EncodeToken::Key(key) => format!("key:{key}"),

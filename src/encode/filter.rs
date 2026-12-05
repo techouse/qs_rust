@@ -8,7 +8,7 @@ use crate::value::Value;
 use super::comma::encode_comma_array_controlled;
 use super::fast_path::try_encode_linear_map_chain;
 use super::iterative::{ChildKey, EncodePhase};
-use super::scalar::{encode_scalar_leaf, encoded_dot_escape, filter_prefix, finalize_key_path};
+use super::scalar::{encode_scalar_leaf, filter_prefix, finalize_empty_list_key};
 use super::{array_child_path, ordered_array_indices, ordered_object_keys, raw_key_component};
 
 /// The filter-adjusted input owned by the filtered encode traversal.
@@ -92,8 +92,8 @@ pub(super) fn encode_node_filtered<'a>(
                     Value::Array(items) => {
                         if items.is_empty() {
                             if options.allow_empty_lists {
-                                let key_path = frame.path.append_empty_list_suffix();
-                                let part = finalize_key_path(key_path.materialize(), options);
+                                let part =
+                                    finalize_empty_list_key(frame.path.materialize(), options);
                                 last_result = Some(vec![part]);
                             } else {
                                 last_result = Some(Vec::new());
@@ -144,12 +144,7 @@ pub(super) fn encode_node_filtered<'a>(
                         (Some(Value::Object(object)), ChildKey::Key(key_text)) => {
                             let component = raw_key_component(key_text, options);
                             let path = if options.allow_dots {
-                                let base = if options.encode_dot_in_keys {
-                                    frame.path.as_dot_encoded(encoded_dot_escape(options))
-                                } else {
-                                    frame.path.clone()
-                                };
-                                base.append_dot_component(&component)
+                                frame.path.append_dot_component(&component)
                             } else {
                                 frame.path.append_bracketed_component(&component)
                             };
