@@ -1,6 +1,6 @@
 # Divergence Matrix
 
-`qs_rust` uses Node `qs` `6.16.0` as the baseline for shared public query-string semantics, while tracking sibling-port behavior explicitly in three buckets:
+`qs_rust` uses Node `qs` `6.17.1` as the baseline for shared public query-string semantics, while tracking sibling-port behavior explicitly in three buckets:
 
 - `shared-port default`: Rust adopts the sibling-port extension or fix directly.
 - `Node-compatible default`: Rust intentionally keeps Node behavior even when another port diverges.
@@ -15,6 +15,12 @@
 | Negative or infinite limits (`depth`, `listLimit`, `parameterLimit`) from dynamic ports | Unsupported in Rust | Rejected at the type level (`usize`) | `tests/porting_ledger.md` |
 | Prototype/plain-object/null-prototype host behavior from Node | Unsupported in Rust | Not modeled | `tests/porting_ledger.md` |
 | Arbitrary host-object graphs, cycles, reflection-heavy map/object coercions | Unsupported in Rust | Not modeled | `tests/porting_ledger.md` |
+| Out-of-range (`> 0x10FFFF`) and surrogate numeric entities in `interpret_numeric_entities` (Decision D4) | Shared-port default | Kept literal with bounded ASCII decimal parsing; astral `0x10000..=0x10FFFF` decode normally | `tests/divergences.rs`, `src/decode/tests/scalar_helpers.rs` |
+| `Format::Whatwg` under `Charset::Iso88591` (Decision D7) | Rust Latin-1 convention | Shares `percent_encode_latin1` byte-encoding (`@` → `%40`, `/` → `%2F`) and single code-point numeric entities (`&#128512;`), matching `Rfc3986`/`Rfc1738` in `qs_rust`; UTF-8 `Format::Whatwg` matches WHATWG `URLSearchParams` byte-for-byte | `tests/divergences.rs`, `src/encode/tests/helpers.rs`, `tests/parity_encode.rs` |
+| Canonical numeric bracket/overflow/conflict indices at or above `2^53` (Decision D9) | Shared-port default | Capped at `MAX_SAFE_ARRAY_INDEX = 9_007_199_254_740_991` (`2^53 - 1`) with checked `u64` arithmetic, lazy generated-index provenance, and occupied-key skipping; avoids JS IEEE-754 precision-loss overwrite at `2^53` | `tests/divergences.rs`, `tests/regressions.rs`, `src/merge/tests.rs` |
+| Scalar-first sparse array merge (`a=s&a[1]=x`) and internal `Node::Undefined` hole representation | Pre-existing Rust behavior | Rust's scalar-first merge filters sparse holes before limit checks (kept unchanged from pre-6.17.1 behavior); internal `Node::Undefined` represents sparse holes without a separate JS own-`undefined` property distinction | `tests/divergences.rs`, `src/merge/tests.rs` |
+| `encode_dot_in_keys = true` / `decode_dot_in_keys = true` with `allow_dots = false` | Rust option invariant | Explicitly rejected by option validation (`allow_dots` is auto-enabled by the dot-in-keys builder) | `src/options/encode/tests.rs`, `tests/regressions.rs` |
+| `ListFormat::Comma` with `EncodeFilter::Whitelist` and `sort`/`sorter` | Shared-port default | Preserves whitelist selector order (e.g. `[Index(2), Index(0)]` → `a=z%2Cx`) without sorting, while non-comma formats sort stringified array indices | `tests/divergences.rs`, `src/encode/tests/filters.rs` |
 | Encode-side function filtering without a public `Undefined` value | Shared-port default | Added as `EncodeFilter::Function` + `FilterResult` | `tests/divergences.rs`, `src/encode/tests/filters.rs` |
 | Key-aware custom query decoding | Shared-port default | Added as `DecodeDecoder` + `DecodeKind` | `tests/divergences.rs`, `src/decode/tests/flat.rs` |
 | Encode-side custom sorting | Shared-port default | Added as `Sorter`; `SortMode` remains the non-callback convenience layer | `src/encode/tests/helpers.rs` |
@@ -25,8 +31,9 @@
 
 ## Notes
 
-- For `1.x`, Node `qs` `6.16.0` remains the semantic baseline for shared public behavior, while the C# port remains the architectural reference for internal design choices. Other sibling ports are informative only.
-- The public contract for `1.x` is the re-exported surface from `src/lib.rs` together with the intentional boundaries recorded in this matrix and the support/stability policy in `README.md`.
+- Node `qs` `6.17.1` is the semantic baseline for shared public behavior, while the C# port remains the architectural reference for internal design choices. Other sibling ports are informative only.
+- The public contract is the re-exported surface from `src/lib.rs` together with the intentional boundaries recorded in this matrix and the support/stability policy in `README.md`.
+- Note on semver: adding `Format::Whatwg` to the exhaustive `Format` enum is a semver-breaking addition for downstream exhaustive `match` expressions and should be released under a major version bump (`2.0.0`) rather than adding `#[non_exhaustive]`.
 - Optional features (`serde`, `chrono`, and `time`) follow the same MSRV and platform support policy as the core crate.
 - Rust does not silently inherit every sibling-port divergence. When sibling ports disagree and there is no clear shared correction, the crate stays Node-compatible by default.
 - Swift-derived encode/decode edge cases are imported selectively:

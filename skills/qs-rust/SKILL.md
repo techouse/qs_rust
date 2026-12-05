@@ -157,13 +157,20 @@ Use these options with `decode(query, &DecodeOptions::new()...)`:
 - Empty list tokens such as `foo[]`: `with_allow_empty_lists(true)`.
 - Sparse list indices: use `with_allow_sparse_lists(true)` to preserve gaps.
 - List representation threshold: default `list_limit` is `20`; numeric indices
-  at or above the threshold become object keys. Soft overflow preserves every
-  value in a numeric-keyed object, while `throw_on_limit_exceeded` reports a
-  `DecodeError`. The threshold applies to cumulative list growth across
-  duplicate keys, comma values, bracket notation, mixed index/scalar/append
-  forms, sparse lists, and nested merges. Sparse gaps count toward list length.
+  at or above the threshold become object keys (canonical numeric indices are
+  bounded to `0..=9_007_199_254_740_991`). Soft overflow preserves every value
+  in a numeric-keyed object, while `throw_on_limit_exceeded` reports a
+  `DecodeError`. The threshold applies per array to cumulative list growth
+  across duplicate keys, comma values, bracket notation, 2-element colliding
+  pairs, mixed index/scalar/append forms, and nested merges. Sparse list-target
+  merges count occupied elements rather than empty holes, and `list_limit = 0`
+  still allows plain scalars and `a[]=` with `allow_empty_lists = true`.
 - Comma-separated values such as `a=b,c`: `with_comma(true)`. A comma group
-  assigned through `a[]=` counts as one outer list element.
+  assigned through `a[]=` (`a[]=b,c&a[]=d` → `[["b", "c"], "d"]`) counts as one
+  outer list element, unlike unbracketed `a=b,c&a=d` (`["b", "c", "d"]`).
+- Depth `0`: `with_depth(0)` keeps keys flat (including percent-encoded
+  brackets), except that one wrapping `[...]` pair around the whole key is still
+  stripped (`[a]=b` → `"a": "b"`, while `[abc=v` and `[a]b=foo` stay verbatim).
 - Tokens without `=` as null: `with_strict_null_handling(true)`.
 - Custom delimiters: `with_delimiter(Delimiter::String(";".to_owned()))`, or
   `with_delimiter(Delimiter::Regex(regex))` when the app also depends on
@@ -176,7 +183,12 @@ Use these options with `decode(query, &DecodeOptions::new()...)`:
 - Untrusted input: bound the raw input size and keep `depth`, `parameter_limit`,
   and `list_limit` controlled. Use `with_strict_depth(true)` and
   `with_throw_on_limit_exceeded(true)` when callers need hard failures;
-  `list_limit` alone changes representation without capping accepted values.
+  `list_limit` alone changes representation without capping accepted values, and
+  `throw_on_limit_exceeded` applies per array (worst-case
+  `parameter_limit * list_limit` elements across independent arrays). Because
+  `qs_rust` splits on `]=` (and `%5D=`) before `=` like Node `qs`, guard against
+  parser-differential smuggling when a front-end WAF or proxy parses with a
+  flat `=`-first parser.
 
 Example for a request query:
 
@@ -261,8 +273,10 @@ Use these options with `encode(&value, &EncodeOptions::new()...)`:
 - Emit null without `=`: `with_strict_null_handling(true)`.
 - Omit null values: `with_skip_nulls(true)`.
 - Emit empty lists as `foo[]`: `with_allow_empty_lists(true)`.
-- Legacy form spaces as `+`: `with_format(Format::Rfc1738)`; the default
-  is `Format::Rfc3986`, which emits spaces as `%20`.
+- Legacy form spaces as `+`: `with_format(Format::Rfc1738)`; WHATWG
+  `URLSearchParams`-compatible encoding (UTF-8): `with_format(Format::Whatwg)`
+  (`A-Za-z0-9-._*` unencoded, spaces as `+`, `~`/`(`/`)` percent-encoded). The
+  default is `Format::Rfc3986`, which emits spaces as `%20`.
 - Legacy charset output: `with_charset(Charset::Iso88591)`; use
   `with_charset_sentinel(true)` to prepend the `utf8=...` sentinel.
 - Custom behavior: use `with_whitelist`, `with_sort`,
