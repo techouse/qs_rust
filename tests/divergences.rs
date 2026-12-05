@@ -181,3 +181,107 @@ fn wpt_url_default_encode_mode_stays_in_rfc3986_space_mode() {
         "wpt/url/urlsearchparams-stringifier.any.js expects WHATWG/RFC1738-style '+' only when callers opt into that mode"
     );
 }
+
+#[test]
+fn d4_out_of_range_numeric_entities_stay_literal_in_iso88591_mode() {
+    let options = DecodeOptions::new()
+        .with_charset(Charset::Iso88591)
+        .with_interpret_numeric_entities(true);
+    let huge_digits = format!("1{}", "0".repeat(4300));
+    let huge = format!("&#{huge_digits};");
+    let query = format!("a=%26%231114112%3B&b=%26%23{huge_digits}%3B");
+    let decoded = decode(&query, &options).unwrap();
+    assert_eq!(
+        decoded.get("a"),
+        Some(&Value::String("&#1114112;".to_owned()))
+    );
+    assert_eq!(decoded.get("b"), Some(&Value::String(huge)));
+}
+
+#[test]
+fn d7_iso88591_whatwg_keeps_rust_latin1_byte_encoding_and_single_codepoint_entities() {
+    let encoded = encode(
+        &Value::Object(IndexMap::from([(
+            "a".to_owned(),
+            Value::String("*~()@/_ +é😀".to_owned()),
+        )])),
+        &EncodeOptions::new()
+            .with_charset(Charset::Iso88591)
+            .with_format(qs_rust::Format::Whatwg),
+    )
+    .unwrap();
+    assert_eq!(encoded, "a=*%7E%28%29%40%2F_+%2B%E9%26%23128512%3B");
+}
+
+#[test]
+fn d9_indices_at_or_above_two_to_the_53_stay_plain_string_keys() {
+    let opts = DecodeOptions::new();
+
+    // 2^53 stays a plain string key (avoiding JS IEEE-754 precision-loss overwrite).
+    let at_two_53 = decode("a[9007199254740992]=x&a=y", &opts).unwrap();
+    assert_eq!(
+        at_two_53.get("a"),
+        Some(&Value::Array(vec![
+            Value::Object(IndexMap::from([(
+                "9007199254740992".to_owned(),
+                Value::String("x".to_owned()),
+            )])),
+            Value::String("y".to_owned()),
+        ]))
+    );
+
+    // 2x sequential append past 2^53 - 1 retains all three values.
+    let two_appends = decode("a[9007199254740991]=x&a=y&[a]=z", &opts).unwrap();
+    assert_eq!(
+        two_appends.get("a"),
+        Some(&Value::Object(IndexMap::from([
+            ("9007199254740991".to_owned(), Value::String("x".to_owned())),
+            ("9007199254740992".to_owned(), Value::String("y".to_owned())),
+            ("9007199254740993".to_owned(), Value::String("z".to_owned())),
+        ])))
+    );
+}
+
+#[test]
+fn f02_scalar_first_merge_keeps_preexisting_rust_hole_compaction_behavior() {
+    // In Node qs v6.17.1, `a=s&a[1]=x` at strict arrayLimit=2 throws because `[s].concat([<empty>, x])`
+    // has length 3; Rust's pre-existing scalar-first merge filters sparse holes before limit checks.
+    let decoded = decode(
+        "a=s&a[1]=x",
+        &DecodeOptions::new()
+            .with_list_limit(2)
+            .with_throw_on_limit_exceeded(true),
+    )
+    .unwrap();
+    assert_eq!(
+        decoded.get("a"),
+        Some(&Value::Array(vec![
+            Value::String("s".to_owned()),
+            Value::String("x".to_owned()),
+        ]))
+    );
+}
+
+#[test]
+fn rust_comma_whitelist_preserves_selector_order_without_sorting() {
+    let encoded = encode(
+        &Value::Object(IndexMap::from([(
+            "a".to_owned(),
+            Value::Array(vec![
+                Value::String("x".to_owned()),
+                Value::String("y".to_owned()),
+                Value::String("z".to_owned()),
+            ]),
+        )])),
+        &EncodeOptions::new()
+            .with_list_format(ListFormat::Comma)
+            .with_whitelist(Some(vec![
+                qs_rust::WhitelistSelector::Key("a".to_owned()),
+                qs_rust::WhitelistSelector::Index(2),
+                qs_rust::WhitelistSelector::Index(0),
+            ]))
+            .with_sort(qs_rust::SortMode::LexicographicAsc),
+    )
+    .unwrap();
+    assert_eq!(encoded, "a=z%2Cx");
+}

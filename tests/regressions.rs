@@ -475,3 +475,341 @@ fn serde_feature_uses_the_dynamic_semantic_core() {
     .unwrap();
     assert_eq!(encoded, "user%5Bname%5D=alice&tags%5B%5D=x&tags%5B%5D=y");
 }
+
+#[test]
+fn d9_complete_boundary_acceptance_matrix() {
+    let opts = DecodeOptions::new();
+    let huge_digits = format!("1{}", "0".repeat(4300));
+    let native_usize_max = usize::MAX.to_string();
+
+    // Overflow boundaries (<= MAX_SAFE_ARRAY_INDEX = 2^53 - 1)
+    let overflow_boundaries: [&str; 4] =
+        ["2147483647", "2147483648", "4294967295", "9007199254740991"];
+    for boundary in overflow_boundaries {
+        let n: u64 = boundary.parse().unwrap();
+        let n1 = (n + 1).to_string();
+        let n2 = (n + 2).to_string();
+
+        // Duplicate-combine: a[N]=x&a=y&a=z -> {"a": {"0": "y", "1": "z", "N": "x"}}
+        let dup = decode(&format!("a[{boundary}]=x&a=y&a=z"), &opts).unwrap();
+        assert_eq!(
+            dup.get("a"),
+            Some(&obj(vec![(boundary, s("x")), ("0", s("y")), ("1", s("z"))])),
+            "duplicate-combine mismatch at boundary {boundary}"
+        );
+
+        // Forward append: a[N]=x&a=y -> {"a": {"N": "x", "N+1": "y"}}
+        let fwd = decode(&format!("a[{boundary}]=x&a=y"), &opts).unwrap();
+        assert_eq!(
+            fwd.get("a"),
+            Some(&obj(vec![(boundary, s("x")), (&n1, s("y"))])),
+            "forward append mismatch at boundary {boundary}"
+        );
+
+        // Reverse shift: a=y&a[N]=x -> {"a": {"0": "y", "N+1": "x"}}
+        let rev = decode(&format!("a=y&a[{boundary}]=x"), &opts).unwrap();
+        assert_eq!(
+            rev.get("a"),
+            Some(&obj(vec![("0", s("y")), (&n1, s("x"))])),
+            "reverse shift mismatch at boundary {boundary}"
+        );
+
+        // 2x sequential scalar append: a[N]=x&a=y&[a]=z -> {"a": {"N": "x", "N+1": "y", "N+2": "z"}}
+        let two_x = decode(&format!("a[{boundary}]=x&a=y&[a]=z"), &opts).unwrap();
+        assert_eq!(
+            two_x.get("a"),
+            Some(&obj(vec![(boundary, s("x")), (&n1, s("y")), (&n2, s("z"))])),
+            "2x append mismatch at boundary {boundary}"
+        );
+    }
+
+    // Plain-key boundaries (>= 2^53), plus native usize::MAX when > 2^53 - 1
+    let mut plain_boundaries: Vec<&str> = vec![
+        "9007199254740992",
+        "9007199254740993",
+        "18446744073709551615",
+        huge_digits.as_str(),
+    ];
+    if (usize::MAX as u64) > 9_007_199_254_740_991 {
+        plain_boundaries.push(native_usize_max.as_str());
+    }
+    for boundary in plain_boundaries {
+        // Duplicate-combine: a[N]=x&a=y&a=z -> {"a": {"N": "x", "0": "y", "1": "z"}}
+        let dup = decode(&format!("a[{boundary}]=x&a=y&a=z"), &opts).unwrap();
+        assert_eq!(
+            dup.get("a"),
+            Some(&obj(vec![(boundary, s("x")), ("0", s("y")), ("1", s("z"))])),
+            "duplicate-combine mismatch at plain boundary len={}",
+            boundary.len()
+        );
+
+        // Forward: a[N]=x&a=y -> [{"N": "x"}, "y"]
+        let fwd = decode(&format!("a[{boundary}]=x&a=y"), &opts).unwrap();
+        assert_eq!(
+            fwd.get("a"),
+            Some(&Value::Array(vec![obj(vec![(boundary, s("x"))]), s("y")])),
+            "forward mismatch at plain boundary len={}",
+            boundary.len()
+        );
+
+        // Reverse: a=y&a[N]=x -> ["y", {"N": "x"}]
+        let rev = decode(&format!("a=y&a[{boundary}]=x"), &opts).unwrap();
+        assert_eq!(
+            rev.get("a"),
+            Some(&Value::Array(vec![s("y"), obj(vec![(boundary, s("x"))])])),
+            "reverse mismatch at plain boundary len={}",
+            boundary.len()
+        );
+
+        // 2x sequential append: a[N]=x&a=y&[a]=z -> [{"N": "x"}, "y", "z"]
+        let two_x = decode(&format!("a[{boundary}]=x&a=y&[a]=z"), &opts).unwrap();
+        assert_eq!(
+            two_x.get("a"),
+            Some(&Value::Array(vec![
+                obj(vec![(boundary, s("x"))]),
+                s("y"),
+                s("z"),
+            ])),
+            "2x append mismatch at plain boundary len={}",
+            boundary.len()
+        );
+    }
+
+    // Occupied-key before/after append and shift fixtures
+    let exp_before = decode("a[9007199254740991]=x&a[9007199254740992]=kept&a=y", &opts).unwrap();
+    assert_eq!(
+        exp_before.get("a"),
+        Some(&obj(vec![
+            ("9007199254740991", s("x")),
+            ("9007199254740992", s("kept")),
+            ("9007199254740993", s("y")),
+        ]))
+    );
+
+    let exp_after_append =
+        decode("a[9007199254740991]=x&a=y&a[9007199254740992]=kept", &opts).unwrap();
+    assert_eq!(
+        exp_after_append.get("a"),
+        Some(&obj(vec![
+            ("9007199254740991", s("x")),
+            ("9007199254740992", Value::Array(vec![s("y"), s("kept")])),
+        ]))
+    );
+
+    let exp_after_shift =
+        decode("a=y&a[9007199254740991]=x&a[9007199254740992]=kept", &opts).unwrap();
+    assert_eq!(
+        exp_after_shift.get("a"),
+        Some(&obj(vec![
+            ("0", s("y")),
+            ("9007199254740992", Value::Array(vec![s("x"), s("kept")])),
+        ]))
+    );
+}
+
+#[test]
+fn v6_17_1_u6_u7_u12_u17_u18_u20_u21_u24_regressions() {
+    // U6: allowDots only rewrites depth-0 dots; stray `]` clamps at depth 0.
+    let dots = DecodeOptions::new().with_allow_dots(true);
+    assert_eq!(
+        decode("outer[a.b]=1", &dots).unwrap().get("outer"),
+        Some(&obj(vec![("a.b", s("1"))]))
+    );
+    assert_eq!(
+        decode("a].b=c", &dots).unwrap().get("a]"),
+        Some(&obj(vec![("b", s("c"))]))
+    );
+    assert_eq!(
+        decode("a]].b[c.d]=e", &dots).unwrap().get("a]]"),
+        Some(&obj(vec![("b", obj(vec![("c.d", s("e"))]))]))
+    );
+
+    // U7: %-free decode fast path (both UTF-8 and ISO-8859-1).
+    for charset in [Charset::Utf8, Charset::Iso88591] {
+        let decoded = decode(
+            "a+b=c+d&plain=value",
+            &DecodeOptions::new().with_charset(charset),
+        )
+        .unwrap();
+        assert_eq!(decoded.get("a b"), Some(&s("c d")));
+        assert_eq!(decoded.get("plain"), Some(&s("value")));
+    }
+
+    // U12: `]=` split precedence cases & bracketed vs unbracketed comma distinction.
+    assert_eq!(
+        decode("a=b[c]=d", &DecodeOptions::new())
+            .unwrap()
+            .get("a=b"),
+        Some(&obj(vec![("c", s("d"))]))
+    );
+    assert_eq!(
+        decode("q=%5B1%5D=2", &DecodeOptions::new())
+            .unwrap()
+            .get("q="),
+        Some(&Value::Array(vec![s("2")]))
+    );
+    assert_eq!(
+        decode("role=guest%5Bx%5Dy%5D=z", &DecodeOptions::new())
+            .unwrap()
+            .get("role=guest"),
+        Some(&obj(vec![("x", s("z"))]))
+    );
+    assert_eq!(
+        decode("role=guest%5D=admin", &DecodeOptions::new())
+            .unwrap()
+            .get("role=guest]"),
+        Some(&s("admin"))
+    );
+    assert_eq!(
+        decode("a[]=b,c&a[]=d", &DecodeOptions::new().with_comma(true))
+            .unwrap()
+            .get("a"),
+        Some(&Value::Array(vec![
+            Value::Array(vec![s("b"), s("c")]),
+            s("d"),
+        ]))
+    );
+    assert_eq!(
+        decode("a=b,c&a=d", &DecodeOptions::new().with_comma(true))
+            .unwrap()
+            .get("a"),
+        Some(&Value::Array(vec![s("b"), s("c"), s("d")]))
+    );
+
+    // U17: interpret_numeric_entities preserves comma arrays, empty strings, decoded commas,
+    // sentinel-selected Latin-1, and comma-overflow containers (both default and custom decoders).
+    let latin1_entities = DecodeOptions::new()
+        .with_comma(true)
+        .with_charset(Charset::Iso88591)
+        .with_interpret_numeric_entities(true);
+    assert_eq!(
+        decode("a=%26%239786%3B,,%26%2344%3B", &latin1_entities)
+            .unwrap()
+            .get("a"),
+        Some(&Value::Array(vec![s("☺"), s(""), s(",")]))
+    );
+    assert_eq!(
+        decode(
+            "utf8=%26%2310003%3B&a=%26%239786%3B,%26%23128512%3B",
+            &DecodeOptions::new()
+                .with_comma(true)
+                .with_charset_sentinel(true)
+                .with_interpret_numeric_entities(true),
+        )
+        .unwrap()
+        .get("a"),
+        Some(&Value::Array(vec![s("☺"), s("😀")]))
+    );
+    let comma_overflow_opts = latin1_entities.clone().with_list_limit(2);
+    let expected_overflow = obj(vec![("0", s("b")), ("1", s("c d")), ("2", s("e+f"))]);
+    assert_eq!(
+        decode("a=b,c%20d,e%2Bf", &comma_overflow_opts)
+            .unwrap()
+            .get("a"),
+        Some(&expected_overflow)
+    );
+    let custom_comma_overflow =
+        comma_overflow_opts.with_decoder(Some(qs_rust::DecodeDecoder::new(|raw, _, _| {
+            raw.replace("%20", " ").replace("%2B", "+")
+        })));
+    assert_eq!(
+        decode("a=b,c%20d,e%2Bf", &custom_comma_overflow)
+            .unwrap()
+            .get("a"),
+        Some(&expected_overflow)
+    );
+
+    // U18: case-insensitive %2e / %2E with decode_dot_in_keys in parent and child keys.
+    let dot_keys = DecodeOptions::new().with_decode_dot_in_keys(true);
+    assert_eq!(
+        decode("a%252eb.c%252Ed=1", &dot_keys).unwrap().get("a.b"),
+        Some(&obj(vec![("c.d", s("1"))]))
+    );
+
+    // U20: depth: 0 keeps keys flat except one wrapping [...] pair.
+    let depth0 = DecodeOptions::new().with_depth(0);
+    assert_eq!(decode("[a]=b", &depth0).unwrap().get("a"), Some(&s("b")));
+    assert_eq!(
+        decode("[[toString]]=foo", &depth0)
+            .unwrap()
+            .get("[toString]"),
+        Some(&s("foo"))
+    );
+    assert_eq!(
+        decode("x[toString]=foo", &depth0)
+            .unwrap()
+            .get("x[toString]"),
+        Some(&s("foo"))
+    );
+    assert_eq!(
+        decode("[abc=v", &depth0).unwrap().get("[abc"),
+        Some(&s("v"))
+    );
+    assert_eq!(
+        decode("[a]b=foo", &depth0).unwrap().get("[a]b"),
+        Some(&s("foo"))
+    );
+    assert_eq!(
+        decode("a%5Bb%5D=c", &depth0).unwrap().get("a[b]"),
+        Some(&s("c"))
+    );
+
+    // U21: unified sparse+dense list merges with occupied-slot counting.
+    let default_opts = DecodeOptions::new();
+    assert_eq!(
+        decode("a[]=x&a[2]=z&a[1]=y", &default_opts)
+            .unwrap()
+            .get("a"),
+        Some(&Value::Array(vec![s("x"), s("y"), s("z")]))
+    );
+    assert_eq!(
+        decode("a[]=new&a[19]=19&a[0]=0", &default_opts)
+            .unwrap()
+            .get("a"),
+        Some(&Value::Array(vec![s("new"), s("19"), s("0")]))
+    );
+    assert_eq!(
+        decode("a[19]=x&a=y", &default_opts).unwrap().get("a"),
+        Some(&Value::Array(vec![s("x"), s("y")]))
+    );
+    assert_eq!(
+        decode("a[1][0]=x&a[1][1]=y", &default_opts)
+            .unwrap()
+            .get("a"),
+        Some(&Value::Array(vec![Value::Array(vec![s("x"), s("y")])]))
+    );
+    assert_eq!(
+        decode(
+            "a[1]=x&a[]=y&a[]=z",
+            &DecodeOptions::new().with_list_limit(2)
+        )
+        .unwrap()
+        .get("a"),
+        Some(&obj(vec![("0", s("y")), ("1", s("x")), ("2", s("z"))]))
+    );
+    assert!(
+        decode(
+            "a[1]=x&a[]=y&a[]=z",
+            &DecodeOptions::new()
+                .with_list_limit(2)
+                .with_throw_on_limit_exceeded(true),
+        )
+        .unwrap_err()
+        .is_list_limit_exceeded()
+    );
+
+    // U24: astral entities (0x10000..=0x10FFFF) and leading zeros end-to-end.
+    let entity_opts = DecodeOptions::new()
+        .with_charset(Charset::Iso88591)
+        .with_interpret_numeric_entities(true);
+    let entities = decode(
+        "a=%26%2365536%3B&b=%26%23128512%3B&c=%26%231114111%3B&d=%26%23000065%3B&e=%26%230000%3B",
+        &entity_opts,
+    )
+    .unwrap();
+    assert_eq!(entities.get("a"), Some(&s("\u{10000}")));
+    assert_eq!(entities.get("b"), Some(&s("😀")));
+    assert_eq!(entities.get("c"), Some(&s("\u{10FFFF}")));
+    assert_eq!(entities.get("d"), Some(&s("A")));
+    assert_eq!(entities.get("e"), Some(&s("\0")));
+}

@@ -554,5 +554,181 @@ pub(crate) fn cases() -> Vec<EncodeParityCase> {
             obj(vec![("a", Value::I64(1)), ("b", Value::F64(2.5))]),
             EncodeOptions::new(),
         ),
+        // qs v6.17.1 parity cases
+        // U8: ISO-8859-1 encodes `+` as `%2B`
+        EncodeParityCase::new(
+            CaseMeta::new(
+                "node-qs",
+                "stringify.js",
+                "iso-8859-1 encodes literal plus signs in keys and values",
+                "charset",
+                true,
+            ),
+            obj(vec![("a+b", s("c+d"))]),
+            EncodeOptions::new().with_charset(Charset::Iso88591),
+        ),
+        // U9: comma + encodeValuesOnly with format/charset/nulls
+        EncodeParityCase::new(
+            CaseMeta::new(
+                "node-qs",
+                "stringify.js",
+                "comma encode values only applies iso-8859-1 and skips nulls",
+                "arrays",
+                true,
+            ),
+            obj(vec![("a", arr(vec![s("b+c"), Value::Null, s("é")]))]),
+            EncodeOptions::new()
+                .with_list_format(ListFormat::Comma)
+                .with_encode_values_only(true)
+                .with_charset(Charset::Iso88591),
+        ),
+        EncodeParityCase::new(
+            CaseMeta::new(
+                "node-qs",
+                "stringify.js",
+                "comma encode values only applies whatwg formatting",
+                "arrays",
+                true,
+            ),
+            obj(vec![("a", arr(vec![s("*~() "), Value::Null, s("b")]))]),
+            EncodeOptions::new()
+                .with_list_format(ListFormat::Comma)
+                .with_encode_values_only(true)
+                .with_format(Format::Whatwg),
+        ),
+        // U10: encodeDotInKeys preserves structural dot separators at depth >= 3
+        EncodeParityCase::new(
+            CaseMeta::new(
+                "node-qs",
+                "stringify.js",
+                "encode dot in keys preserves structural dots at depth 3",
+                "dot notation",
+                true,
+            ),
+            obj(vec![(
+                "a.b",
+                obj(vec![("c.d", obj(vec![("e.f", s("x"))]))]),
+            )]),
+            EncodeOptions::new()
+                .with_allow_dots(true)
+                .with_encode_dot_in_keys(true),
+        ),
+        EncodeParityCase::new(
+            CaseMeta::new(
+                "node-qs",
+                "stringify.js",
+                "encode dot in keys leaves dot-free nested keys untouched",
+                "dot notation",
+                true,
+            ),
+            obj(vec![("a", obj(vec![("b", obj(vec![("c", s("d"))]))]))]),
+            EncodeOptions::new()
+                .with_allow_dots(true)
+                .with_encode_dot_in_keys(true),
+        ),
+        // U13: allowEmptyArrays encodes and formats prefix with literal trailing `[]`
+        EncodeParityCase::new(
+            CaseMeta::new(
+                "node-qs",
+                "stringify.js",
+                "allow empty arrays encodes special characters in key prefix",
+                "empty arrays",
+                true,
+            ),
+            obj(vec![("a&b=c", arr(Vec::new()))]),
+            EncodeOptions::new().with_allow_empty_lists(true),
+        ),
+        EncodeParityCase::new(
+            CaseMeta::new(
+                "node-qs",
+                "stringify.js",
+                "allow empty arrays formats prefix even when encode is false",
+                "empty arrays",
+                true,
+            ),
+            obj(vec![("a%20b", arr(Vec::new()))]),
+            EncodeOptions::new()
+                .with_allow_empty_lists(true)
+                .with_encode(false)
+                .with_format(Format::Rfc1738),
+        ),
+        EncodeParityCase::new(
+            CaseMeta::new(
+                "node-qs",
+                "stringify.js",
+                "allow empty arrays formats nested prefix with whatwg",
+                "empty arrays",
+                true,
+            ),
+            obj(vec![("a", obj(vec![("b c", arr(Vec::new()))]))]),
+            EncodeOptions::new()
+                .with_allow_empty_lists(true)
+                .with_format(Format::Whatwg),
+        ),
+        // U15: Format::Whatwg matches URLSearchParams in UTF-8
+        EncodeParityCase::new(
+            CaseMeta::new(
+                "node-qs",
+                "stringify.js",
+                "whatwg format matches urlsearchparams punctuation and unicode",
+                "format",
+                true,
+            ),
+            obj(vec![("a", s("*~()@/_ +é😀"))]),
+            EncodeOptions::new().with_format(Format::Whatwg),
+        ),
+        // U19: filter + sort orders nested object keys and non-comma array indices
+        EncodeParityCase::new(
+            CaseMeta::new(
+                "node-qs",
+                "stringify.js",
+                "sort orders array indices lexicographically in indices format",
+                "sorting",
+                true,
+            ),
+            obj(vec![(
+                "a",
+                arr((0..12).map(|i| s(&format!("v{i}"))).collect()),
+            )]),
+            EncodeOptions::new().with_sort(SortMode::LexicographicAsc),
+        ),
+        EncodeParityCase::new(
+            CaseMeta::new(
+                "node-qs",
+                "stringify.js",
+                "sort preserves original array order in comma format",
+                "sorting",
+                true,
+            ),
+            obj(vec![(
+                "a",
+                arr((0..12).map(|i| s(&format!("v{i}"))).collect()),
+            )]),
+            EncodeOptions::new()
+                .with_list_format(ListFormat::Comma)
+                .with_sort(SortMode::LexicographicAsc),
+        ),
+        EncodeParityCase::new(
+            CaseMeta::new(
+                "node-qs",
+                "stringify.js",
+                "whitelist filter with sort orders nested keys and array indices",
+                "filtering",
+                true,
+            ),
+            obj(vec![
+                ("b", obj(vec![("c", s("1")), ("a", s("2"))])),
+                ("a", arr(vec![s("x"), s("y"), s("z")])),
+            ]),
+            EncodeOptions::new()
+                .with_whitelist(Some(vec![
+                    WhitelistSelector::Key("b".to_owned()),
+                    WhitelistSelector::Key("a".to_owned()),
+                    WhitelistSelector::Key("c".to_owned()),
+                    WhitelistSelector::Index(2),
+                    WhitelistSelector::Index(0),
+                ]))
+                .with_sort(SortMode::LexicographicAsc),
+        ),
     ]
 }
