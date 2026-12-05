@@ -248,8 +248,10 @@ counts as one outer list element, whereas unbracketed `a=b,c&a=d` flattens into
 `["b", "c", "d"]`. With `throw_on_limit_exceeded` enabled, each inner comma
 group must also fit `list_limit` (including incoming duplicates under
 `Duplicates::First`); an oversized group fails before splitting or calling a
-custom value decoder. Non-throwing comma behavior promotes over-limit lists to
-numeric-keyed objects. `parameter_limit` counts query parameters rather than
+custom value decoder. When `throw_on_limit_exceeded` is `false`, over-limit flat
+comma lists promote to numeric-keyed objects while a bracket-assigned comma
+group (`a[]=u,v,w`) retains its inner array even above `list_limit`
+(`{"a": [["u", "v", "w"]]}`). `parameter_limit` counts query parameters rather than
 elements inside a comma group, and `list_limit` is enforced per array (so
 worst-case total elements across independent arrays scale with
 `parameter_limit * list_limit`).

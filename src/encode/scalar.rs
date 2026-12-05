@@ -30,11 +30,17 @@ pub(super) fn encode_scalar_leaf(
 
 pub(super) fn finalize_key_path(key: &str, options: &EncodeOptions) -> String {
     let key = key_token_text(key, options);
-    apply_format(format_key_text(&key, options), options.format)
+    format_key_text(&key, options)
 }
 
 pub(super) fn finalize_empty_list_key(key: &str, options: &EncodeOptions) -> String {
-    let mut formatted = finalize_key_path(key, options);
+    let encoded = if options.encode && !options.encode_values_only {
+        let token = key_token_text(key, options);
+        encode_with_charset(&token, options.charset, options.format)
+    } else {
+        key.to_owned()
+    };
+    let mut formatted = apply_format(encoded, options.format);
     formatted.push_str("[]");
     formatted
 }
@@ -60,16 +66,15 @@ pub(super) fn joined_text_value(text: &str, options: &EncodeOptions) -> String {
 }
 
 pub(super) fn encode_string_or_raw(text: &str, options: &EncodeOptions) -> String {
-    let encoded = if options.encode {
+    if options.encode {
         encode_with_charset(text, options.charset, options.format)
     } else {
         text.to_owned()
-    };
-    apply_format(encoded, options.format)
+    }
 }
 
 pub(super) fn encode_key_only_fragment(key: &str, options: &EncodeOptions) -> String {
-    apply_format(format_key_text(key, options), options.format)
+    format_key_text(key, options)
 }
 
 fn apply_format(text: String, format: Format) -> String {
