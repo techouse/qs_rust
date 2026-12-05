@@ -1028,3 +1028,50 @@ fn merge_sparse_arrays_keep_object_fallback_when_list_parsing_is_disabled() {
         Node::Object([("1".to_owned(), scalar("value"))].into())
     );
 }
+
+#[test]
+fn merge_skips_falsy_primitive_sources_while_preserving_empty_containers() {
+    let opts = DecodeOptions::new();
+    let target = scalar("kept");
+
+    for falsy in [
+        Node::Undefined,
+        Node::scalar(Value::Null),
+        Node::scalar(Value::Bool(false)),
+        Node::scalar(Value::I64(0)),
+        Node::scalar(Value::U64(0)),
+        Node::scalar(Value::F64(0.0)),
+        Node::scalar(Value::F64(-0.0)),
+        Node::scalar(Value::F64(f64::NAN)),
+        scalar(""),
+    ] {
+        assert_eq!(merge(target.clone(), falsy, &opts).unwrap(), target);
+    }
+
+    // Empty arrays, objects, and byte slices are truthy in JS merge and must not be dropped.
+    assert_eq!(
+        merge(target.clone(), Node::Array(Vec::new()), &opts).unwrap(),
+        Node::Array(vec![target.clone()])
+    );
+    assert_eq!(
+        merge(
+            target.clone(),
+            Node::Object(indexmap::IndexMap::new()),
+            &opts
+        )
+        .unwrap(),
+        Node::Array(vec![
+            target.clone(),
+            Node::Object(indexmap::IndexMap::new()),
+        ])
+    );
+    assert_eq!(
+        merge(
+            target.clone(),
+            Node::scalar(Value::Bytes(Vec::new())),
+            &opts
+        )
+        .unwrap(),
+        Node::Array(vec![target, Node::scalar(Value::Bytes(Vec::new()))])
+    );
+}
