@@ -114,9 +114,9 @@ impl ParsedFlatValue {
         }
     }
 
-    pub(super) fn list_length_for_combine(&self) -> usize {
+    pub(super) fn list_length_for_combine(&self) -> u64 {
         match self {
-            Self::Concrete(Value::Array(items)) => items.len(),
+            Self::Concrete(Value::Array(items)) => items.len() as u64,
             Self::Concrete(value) if !value.is_empty_for_decode() => 1,
             Self::Concrete(_) => 0,
             Self::Parsed { node, .. } => node_list_length_for_combine(node),
@@ -152,7 +152,7 @@ impl FlatValues {
         }
     }
 
-    pub(super) fn get_list_length_for_combine(&self, key: &str) -> usize {
+    pub(super) fn get_list_length_for_combine(&self, key: &str) -> u64 {
         match self {
             Self::Concrete(entries) => entries.get(key).map_or(0, value_list_length_for_combine),
             Self::Parsed(entries) => entries
@@ -266,10 +266,12 @@ pub(super) fn finalize_flat(
     }
 }
 
-fn node_list_length_for_combine(node: &Node) -> usize {
+pub(super) fn node_list_length_for_combine(node: &Node) -> u64 {
     match node {
-        Node::Array(items) => items.len(),
-        Node::OverflowObject { max_index, .. } => max_index + 1,
+        Node::Array(items) | Node::ConflictArray(items) => items.len() as u64,
+        Node::OverflowObject { max_index, .. } | Node::ConflictObject { max_index, .. } => {
+            max_index.checked_add(1).unwrap_or(u64::MAX)
+        }
         Node::Value(value) if !value.is_empty_for_decode() => 1,
         Node::Object(entries) if !entries.is_empty() => 1,
         _ => 0,
@@ -289,9 +291,9 @@ pub(super) fn node_from_value(value: Value) -> Node {
     }
 }
 
-pub(super) fn value_list_length_for_combine(value: &Value) -> usize {
+pub(super) fn value_list_length_for_combine(value: &Value) -> u64 {
     match value {
-        Value::Array(items) => items.len(),
+        Value::Array(items) => items.len() as u64,
         Value::Object(entries) if !entries.is_empty() => 1,
         value if !value.is_empty_for_decode() => 1,
         _ => 0,

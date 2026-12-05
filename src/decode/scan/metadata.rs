@@ -6,7 +6,6 @@ fn scan_part_metadata(text: &str) -> PartMetadata {
     let bytes = text.as_bytes();
     let mut plain_split = None;
     let mut structured_split = None;
-    let mut has_bracket_suffix_assignment = false;
     let mut key_has_escape_or_plus = false;
     let mut key_has_percent = false;
     let mut key_has_open_bracket = false;
@@ -61,19 +60,13 @@ fn scan_part_metadata(text: &str) -> PartMetadata {
             }
         }
 
-        if !has_bracket_suffix_assignment
-            && ((index + 3 <= bytes.len() && &bytes[index..index + 3] == b"[]=")
-                || (index + 7 <= bytes.len()
-                    && ascii_case_insensitive_eq_bytes(&bytes[index..index + 7], b"%5B%5D=")))
-        {
-            has_bracket_suffix_assignment = true;
-        }
-
         index += 1;
     }
 
     let split_pos = structured_split.or(plain_split);
     let key_end = split_pos.unwrap_or(bytes.len());
+    let has_bracket_suffix_assignment =
+        split_pos.is_some() && key_ends_with_empty_brackets(&bytes[..key_end]);
     if split_pos.is_none() {
         value_has_escape_or_plus = false;
         value_has_numeric_entity_candidate = false;
@@ -133,6 +126,22 @@ fn scan_part_metadata(text: &str) -> PartMetadata {
         value_has_numeric_entity_candidate,
         value_comma_count,
     }
+}
+
+fn key_ends_with_empty_brackets(key_bytes: &[u8]) -> bool {
+    let before_close = if let Some(rest) = key_bytes.strip_suffix(b"]") {
+        rest
+    } else if key_bytes.len() >= 3
+        && ascii_case_insensitive_eq_bytes(&key_bytes[key_bytes.len() - 3..], b"%5D")
+    {
+        &key_bytes[..key_bytes.len() - 3]
+    } else {
+        return false;
+    };
+
+    before_close.ends_with(b"[")
+        || (before_close.len() >= 3
+            && ascii_case_insensitive_eq_bytes(&before_close[before_close.len() - 3..], b"%5B"))
 }
 
 pub(in crate::decode) fn byte_starts_numeric_entity_candidate(bytes: &[u8], index: usize) -> bool {

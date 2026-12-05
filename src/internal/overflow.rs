@@ -1,25 +1,131 @@
 //! Helpers for transitioning between dense arrays and overflow objects.
 
+use std::collections::HashSet;
+
 use indexmap::IndexMap;
 
 use crate::error::DecodeError;
 use crate::internal::node::Node;
 use crate::options::DecodeOptions;
 
-pub(crate) fn parse_canonical_index(text: &str) -> Option<usize> {
-    if text.is_empty() {
+/// Maximum canonical numeric array/overflow/conflict index (`2^53 - 1`),
+/// matching JavaScript's lossless safe integer domain.
+pub(crate) const MAX_SAFE_ARRAY_INDEX: u64 = 9_007_199_254_740_991;
+
+pub(crate) fn parse_canonical_index(text: &str) -> Option<u64> {
+    let bytes = text.as_bytes();
+    if bytes.is_empty() || bytes.len() > 16 {
+        return None;
+    }
+    if bytes.len() == 1 {
+        return bytes[0]
+            .is_ascii_digit()
+            .then(|| u64::from(bytes[0] - b'0'));
+    }
+    if bytes[0] == b'0' || !bytes.iter().all(u8::is_ascii_digit) {
         return None;
     }
 
-    let index = text.parse::<usize>().ok()?;
-    if index.to_string() == text {
-        Some(index)
-    } else {
-        None
+    let index = text.parse::<u64>().ok()?;
+    (index <= MAX_SAFE_ARRAY_INDEX).then_some(index)
+}
+
+pub(crate) fn decimal_digit_len(value: u64) -> usize {
+    if value == 0 {
+        return 1;
+    }
+    let mut current = value;
+    let mut len = 0usize;
+    while current > 0 {
+        current /= 10;
+        len += 1;
+    }
+    len
+}
+
+pub(crate) fn parse_bounded_canonical_u64(text: &str, max_digits: usize) -> Option<u64> {
+    let bytes = text.as_bytes();
+    if bytes.is_empty() || bytes.len() > max_digits {
+        return None;
+    }
+    if bytes.len() == 1 {
+        return bytes[0]
+            .is_ascii_digit()
+            .then(|| u64::from(bytes[0] - b'0'));
+    }
+    if bytes[0] == b'0' || !bytes.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    text.parse::<u64>().ok()
+}
+
+pub(crate) fn parse_generated_index(
+    key: &str,
+    max_index: u64,
+    generated_indices: Option<&HashSet<u64>>,
+) -> Option<u64> {
+    let generated = generated_indices?;
+    if generated.is_empty() {
+        return None;
+    }
+    let max_digits = decimal_digit_len(max_index);
+    let idx = parse_bounded_canonical_u64(key, max_digits)?;
+    generated.contains(&idx).then_some(idx)
+}
+
+pub(crate) fn record_generated_index(generated_indices: &mut Option<HashSet<u64>>, index: u64) {
+    if index > MAX_SAFE_ARRAY_INDEX {
+        generated_indices
+            .get_or_insert_with(HashSet::new)
+            .insert(index);
     }
 }
 
-pub(crate) fn max_numeric_index(entries: &IndexMap<String, Node>) -> Option<usize> {
+pub(crate) fn prune_generated_indices(
+    entries: &IndexMap<String, Node>,
+    generated_indices: Option<HashSet<u64>>,
+) -> Option<HashSet<u64>> {
+    let mut generated = generated_indices?;
+    generated.retain(|index| entries.contains_key(&index.to_string()));
+    (!generated.is_empty()).then_some(generated)
+}
+
+pub(crate) fn union_generated_indices(
+    left: Option<HashSet<u64>>,
+    right: Option<HashSet<u64>>,
+) -> Option<HashSet<u64>> {
+    match (left, right) {
+        (None, None) => None,
+        (Some(set), None) | (None, Some(set)) => (!set.is_empty()).then_some(set),
+        (Some(mut a), Some(b)) => {
+            a.extend(b);
+            (!a.is_empty()).then_some(a)
+        }
+    }
+}
+
+pub(crate) fn next_free_index(
+    entries: &IndexMap<String, Node>,
+    max_index: u64,
+    options: &DecodeOptions,
+) -> Result<(u64, String), DecodeError> {
+    let mut next = max_index
+        .checked_add(1)
+        .ok_or(DecodeError::ListLimitExceeded {
+            limit: options.list_limit,
+        })?;
+    loop {
+        let next_str = next.to_string();
+        if !entries.contains_key(&next_str) {
+            return Ok((next, next_str));
+        }
+        next = next.checked_add(1).ok_or(DecodeError::ListLimitExceeded {
+            limit: options.list_limit,
+        })?;
+    }
+}
+
+pub(crate) fn max_numeric_index(entries: &IndexMap<String, Node>) -> Option<u64> {
     entries
         .keys()
         .filter_map(|key| parse_canonical_index(key))
@@ -41,17 +147,21 @@ pub(crate) fn array_to_numeric_object(
 }
 
 pub(crate) fn overflow_from_items(items: Vec<Node>) -> Node {
-    let max_index = items.len().saturating_sub(1);
+    let max_index = items.len().saturating_sub(1) as u64;
     let entries = array_to_numeric_object(items, false);
 
-    Node::OverflowObject { entries, max_index }
+    Node::OverflowObject {
+        entries,
+        max_index,
+        generated_indices: None,
+    }
 }
 
 pub(crate) fn list_limit_overflow(
-    item_count: usize,
+    item_count: u64,
     options: &DecodeOptions,
 ) -> Result<bool, DecodeError> {
-    if item_count <= options.list_limit {
+    if item_count <= options.list_limit as u64 {
         return Ok(false);
     }
 
@@ -68,9 +178,34 @@ pub(crate) fn finalize_list(
     items: Vec<Node>,
     options: &DecodeOptions,
 ) -> Result<Node, DecodeError> {
-    if list_limit_overflow(items.len(), options)? {
+    if list_limit_overflow(items.len() as u64, options)? {
         Ok(overflow_from_items(items))
     } else {
         Ok(Node::Array(items))
+    }
+}
+
+pub(crate) fn finalize_list_occupied(
+    items: Vec<Node>,
+    is_conflict: bool,
+    options: &DecodeOptions,
+) -> Result<Node, DecodeError> {
+    if items.len() <= options.list_limit {
+        return Ok(if is_conflict {
+            Node::ConflictArray(items)
+        } else {
+            Node::Array(items)
+        });
+    }
+
+    let occupied = items.iter().filter(|item| !item.is_undefined()).count() as u64;
+    if list_limit_overflow(occupied, options)? {
+        Ok(overflow_from_items(items))
+    } else {
+        Ok(if is_conflict {
+            Node::ConflictArray(items)
+        } else {
+            Node::Array(items)
+        })
     }
 }

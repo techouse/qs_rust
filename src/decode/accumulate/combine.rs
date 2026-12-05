@@ -2,7 +2,9 @@
 
 use crate::error::DecodeError;
 use crate::internal::node::Node;
-use crate::internal::overflow::{finalize_list, list_limit_overflow};
+use crate::internal::overflow::{
+    finalize_list, list_limit_overflow, next_free_index, record_generated_index,
+};
 use crate::options::DecodeOptions;
 use crate::value::Value;
 
@@ -17,16 +19,32 @@ pub(in crate::decode) fn combine_with_limit(
     if let Node::OverflowObject {
         mut entries,
         mut max_index,
+        mut generated_indices,
     } = current
     {
-        let current_len = max_index.saturating_add(1);
-        list_limit_overflow(current_len.saturating_add(next_items.len()), options)?;
+        let current_len = max_index
+            .checked_add(1)
+            .ok_or(DecodeError::ListLimitExceeded {
+                limit: options.list_limit,
+            })?;
+        let total_len = current_len.checked_add(next_items.len() as u64).ok_or(
+            DecodeError::ListLimitExceeded {
+                limit: options.list_limit,
+            },
+        )?;
+        list_limit_overflow(total_len, options)?;
 
         for item in next_items {
-            max_index = max_index.saturating_add(1);
-            entries.insert(max_index.to_string(), item);
+            let (next_idx, next_str) = next_free_index(&entries, max_index, options)?;
+            entries.insert(next_str, item);
+            max_index = next_idx;
+            record_generated_index(&mut generated_indices, next_idx);
         }
-        return Ok(Node::OverflowObject { entries, max_index });
+        return Ok(Node::OverflowObject {
+            entries,
+            max_index,
+            generated_indices,
+        });
     }
 
     let mut combined = Vec::new();
@@ -38,9 +56,8 @@ pub(in crate::decode) fn combine_with_limit(
 
 fn flatten_for_combine(node: Node, output: &mut Vec<Node>) {
     match node {
-        Node::Array(items) => output.extend(items.into_iter().filter(|item| !item.is_undefined())),
-        Node::OverflowObject { entries, .. } => {
-            output.extend(entries.into_values().filter(|item| !item.is_undefined()))
+        Node::Array(items) | Node::ConflictArray(items) => {
+            output.extend(items.into_iter().filter(|item| !item.is_undefined()))
         }
         other => output.push(other),
     }
@@ -55,7 +72,7 @@ pub(super) fn try_combine_direct_values(
     flatten_value_for_combine(current.clone(), &mut combined);
     flatten_value_for_combine(next.clone(), &mut combined);
 
-    if list_limit_overflow(combined.len(), options)? {
+    if list_limit_overflow(combined.len() as u64, options)? {
         Ok(None)
     } else {
         Ok(Some(Value::Array(combined)))

@@ -87,6 +87,7 @@ fn compact_preserves_named_overflow_keys_while_dropping_undefined_children() {
             ]
             .into(),
             max_index: 1,
+            generated_indices: None,
         },
         false,
     );
@@ -97,6 +98,88 @@ fn compact_preserves_named_overflow_keys_while_dropping_undefined_children() {
             [
                 ("1".to_owned(), Value::String("a".to_owned())),
                 ("name".to_owned(), Value::String("b".to_owned())),
+            ]
+            .into()
+        )
+    );
+}
+
+#[test]
+fn compact_invalidates_generated_provenance_for_removed_undefined_entries() {
+    use std::collections::HashSet;
+
+    use crate::internal::overflow::MAX_SAFE_ARRAY_INDEX;
+    use crate::merge::merge;
+    use crate::options::DecodeOptions;
+
+    let max_safe = MAX_SAFE_ARRAY_INDEX;
+    let gen_idx = max_safe + 1;
+    let gen_key = gen_idx.to_string();
+
+    let mut generated = HashSet::new();
+    generated.insert(gen_idx);
+    let seeded = Node::OverflowObject {
+        entries: [
+            (max_safe.to_string(), scalar("x")),
+            (gen_key.clone(), Node::Undefined),
+        ]
+        .into(),
+        max_index: gen_idx,
+        generated_indices: Some(generated),
+    };
+
+    // Explicitly assert BEFORE compact that the generated key and provenance exist.
+    match &seeded {
+        Node::OverflowObject {
+            entries,
+            generated_indices,
+            ..
+        } => {
+            assert!(entries.contains_key(&gen_key));
+            assert!(
+                generated_indices
+                    .as_ref()
+                    .is_some_and(|set| set.contains(&gen_idx))
+            );
+        }
+        other => panic!("expected OverflowObject before compact, got {other:?}"),
+    }
+
+    let compacted = compact(seeded, false);
+
+    // Explicitly assert AFTER compact that the key is removed and its provenance is cleared.
+    match &compacted {
+        Node::OverflowObject {
+            entries,
+            generated_indices,
+            ..
+        } => {
+            assert!(!entries.contains_key(&gen_key));
+            assert!(
+                generated_indices
+                    .as_ref()
+                    .is_none_or(|set| !set.contains(&gen_idx))
+            );
+        }
+        other => panic!("expected OverflowObject after compact, got {other:?}"),
+    }
+
+    // Reinsert explicit key at `9007199254740992` and shift with scalar `"s"`.
+    let with_explicit = merge(
+        compacted,
+        Node::Object([(gen_key.clone(), scalar("explicit"))].into()),
+        &DecodeOptions::new(),
+    )
+    .unwrap();
+    let shifted = merge(scalar("s"), with_explicit, &DecodeOptions::new()).unwrap();
+
+    assert_eq!(
+        node_to_value(shifted),
+        Value::Object(
+            [
+                ("0".to_owned(), Value::String("s".to_owned())),
+                ((max_safe + 2).to_string(), Value::String("x".to_owned())),
+                (gen_key, Value::String("explicit".to_owned())),
             ]
             .into()
         )

@@ -1,10 +1,11 @@
 //! Compaction and public-value materialization for decode nodes.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 
 use indexmap::IndexMap;
 
 use crate::internal::node::Node;
+use crate::internal::overflow::parse_generated_index;
 use crate::value::{Object, Value};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -14,6 +15,18 @@ enum CompactPhase {
     ObjectAwait,
     ArrayIter,
     ArrayAwait,
+}
+
+#[derive(Clone, Debug)]
+enum CompactObjectKind {
+    Plain,
+    Overflow {
+        max_index: u64,
+        generated_indices: Option<HashSet<u64>>,
+    },
+    Conflict {
+        max_index: u64,
+    },
 }
 
 /// Removes decode placeholders and normalizes sparse internal nodes.
@@ -28,15 +41,34 @@ pub(crate) fn compact(node: Node, allow_sparse_lists: bool) -> Node {
                 match node {
                     Node::Object(entries) => {
                         frame.source_entries = entries.into_iter().collect();
+                        frame.object_kind = CompactObjectKind::Plain;
                         frame.phase = CompactPhase::ObjectIter;
                     }
-                    Node::OverflowObject { entries, max_index } => {
+                    Node::OverflowObject {
+                        entries,
+                        max_index,
+                        generated_indices,
+                    } => {
                         frame.source_entries = entries.into_iter().collect();
-                        frame.overflow_max_index = Some(max_index);
+                        frame.object_kind = CompactObjectKind::Overflow {
+                            max_index,
+                            generated_indices,
+                        };
+                        frame.phase = CompactPhase::ObjectIter;
+                    }
+                    Node::ConflictObject { entries, max_index } => {
+                        frame.source_entries = entries.into_iter().collect();
+                        frame.object_kind = CompactObjectKind::Conflict { max_index };
                         frame.phase = CompactPhase::ObjectIter;
                     }
                     Node::Array(items) => {
                         frame.array_source = items;
+                        frame.is_conflict_array = false;
+                        frame.phase = CompactPhase::ArrayIter;
+                    }
+                    Node::ConflictArray(items) => {
+                        frame.array_source = items;
+                        frame.is_conflict_array = true;
                         frame.phase = CompactPhase::ArrayIter;
                     }
                     other => finish_compact_frame(&mut stack, &mut last_result, other),
@@ -50,28 +82,55 @@ pub(crate) fn compact(node: Node, allow_sparse_lists: bool) -> Node {
                     let next = CompactFrame::start(value, allow_sparse_lists);
                     stack.push(next);
                 } else {
-                    let result = if let Some(max_index) = frame.overflow_max_index.take() {
-                        Node::OverflowObject {
-                            entries: std::mem::take(&mut frame.object_result),
-                            max_index,
-                        }
-                    } else {
-                        Node::Object(std::mem::take(&mut frame.object_result))
-                    };
+                    let entries = std::mem::take(&mut frame.object_result);
+                    let result =
+                        match std::mem::replace(&mut frame.object_kind, CompactObjectKind::Plain) {
+                            CompactObjectKind::Plain => Node::Object(entries),
+                            CompactObjectKind::Overflow {
+                                max_index,
+                                generated_indices,
+                            } => Node::OverflowObject {
+                                entries,
+                                max_index,
+                                generated_indices,
+                            },
+                            CompactObjectKind::Conflict { max_index } => {
+                                Node::ConflictObject { entries, max_index }
+                            }
+                        };
                     finish_compact_frame(&mut stack, &mut last_result, result);
                 }
             }
             CompactPhase::ObjectAwait => {
                 let key = frame.pending_key.take().expect("pending key missing");
                 let child = last_result.take().expect("missing compact child result");
-                if !child.is_undefined() {
+                if child.is_undefined() {
+                    if let CompactObjectKind::Overflow {
+                        max_index,
+                        generated_indices,
+                    } = &mut frame.object_kind
+                        && let Some(idx) =
+                            parse_generated_index(&key, *max_index, generated_indices.as_ref())
+                        && let Some(set) = generated_indices.as_mut()
+                    {
+                        set.remove(&idx);
+                        if set.is_empty() {
+                            *generated_indices = None;
+                        }
+                    }
+                } else {
                     frame.object_result.insert(key, child);
                 }
                 frame.phase = CompactPhase::ObjectIter;
             }
             CompactPhase::ArrayIter => {
                 if frame.array_index >= frame.array_source.len() {
-                    let result = Node::Array(std::mem::take(&mut frame.array_result));
+                    let items = std::mem::take(&mut frame.array_result);
+                    let result = if frame.is_conflict_array {
+                        Node::ConflictArray(items)
+                    } else {
+                        Node::Array(items)
+                    };
                     finish_compact_frame(&mut stack, &mut last_result, result);
                     continue;
                 }
@@ -137,15 +196,13 @@ pub(crate) fn node_to_value(node: Node) -> Value {
                     Node::Undefined => {
                         finish_value_frame(&mut stack, &mut last_result, Value::Null)
                     }
-                    Node::Object(entries) => {
+                    Node::Object(entries)
+                    | Node::OverflowObject { entries, .. }
+                    | Node::ConflictObject { entries, .. } => {
                         frame.source_entries = entries.into_iter().collect();
                         frame.phase = CompactPhase::ObjectIter;
                     }
-                    Node::OverflowObject { entries, .. } => {
-                        frame.source_entries = entries.into_iter().collect();
-                        frame.phase = CompactPhase::ObjectIter;
-                    }
-                    Node::Array(items) => {
+                    Node::Array(items) | Node::ConflictArray(items) => {
                         frame.array_source = items;
                         frame.phase = CompactPhase::ArrayIter;
                     }
@@ -205,7 +262,8 @@ struct CompactFrame {
     array_source: Vec<Node>,
     array_result: Vec<Node>,
     array_index: usize,
-    overflow_max_index: Option<usize>,
+    object_kind: CompactObjectKind,
+    is_conflict_array: bool,
 }
 
 impl CompactFrame {
@@ -220,7 +278,8 @@ impl CompactFrame {
             array_source: Vec::new(),
             array_result: Vec::new(),
             array_index: 0,
-            overflow_max_index: None,
+            object_kind: CompactObjectKind::Plain,
+            is_conflict_array: false,
         }
     }
 }

@@ -20,7 +20,10 @@ use self::structured::decode_from_pairs_map;
 #[cfg(test)]
 use self::accumulate::combine_with_limit;
 #[cfg(test)]
-use self::flat::{DefaultAccumulator, FlatValues, ParsedFlatValue, value_list_length_for_combine};
+use self::flat::{
+    DefaultAccumulator, FlatValues, ParsedFlatValue, node_list_length_for_combine,
+    value_list_length_for_combine,
+};
 #[cfg(test)]
 use self::keys::{dot_to_bracket_top_level, parse_keys};
 #[cfg(test)]

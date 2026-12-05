@@ -3,6 +3,7 @@
 use indexmap::map::Entry;
 
 use crate::error::DecodeError;
+use crate::internal::overflow::list_limit_overflow;
 use crate::options::{Charset, DecodeKind, DecodeOptions, Duplicates};
 
 use super::super::flat::{
@@ -109,7 +110,10 @@ pub(in crate::decode) fn process_scanned_part_default_accumulator(
                         }
                     }
                     Entry::Occupied(mut entry) => match duplicates {
-                        Duplicates::First => DirectInsertOutcome::Done,
+                        Duplicates::First => {
+                            validate_incoming_comma_limit(part.value_comma_count, options)?;
+                            DirectInsertOutcome::Done
+                        }
                         Duplicates::Last => {
                             match build_direct_value(
                                 raw_value,
@@ -243,7 +247,10 @@ pub(in crate::decode) fn process_plain_part_default(
                         DirectInsertOutcome::Done
                     }
                     Entry::Occupied(mut entry) => match options.duplicates {
-                        Duplicates::First => DirectInsertOutcome::Done,
+                        Duplicates::First => {
+                            validate_incoming_comma_limit_str(raw_value, options)?;
+                            DirectInsertOutcome::Done
+                        }
                         Duplicates::Last => {
                             *entry.get_mut() = build_plain_value(raw_value, options);
                             DirectInsertOutcome::Done
@@ -283,11 +290,18 @@ pub(in crate::decode) fn process_plain_part_default(
                 }
             }
         }
-        DefaultAccumulator::Parsed(entries) => insert_value(
-            entries.entry(decoded_key),
-            ParsedFlatValue::concrete(build_plain_value(raw_value, options)),
-            options,
-        ),
+        DefaultAccumulator::Parsed(entries) => {
+            if matches!(options.duplicates, Duplicates::First) && entries.contains_key(&decoded_key)
+            {
+                validate_incoming_comma_limit_str(raw_value, options)?;
+                return Ok(());
+            }
+            insert_value(
+                entries.entry(decoded_key),
+                ParsedFlatValue::concrete(build_plain_value(raw_value, options)),
+                options,
+            )
+        }
     }
 }
 
@@ -339,7 +353,10 @@ fn process_scanned_part_default_with_mode(
                     }
                 }
                 Entry::Occupied(mut entry) => match duplicates {
-                    Duplicates::First => return Ok(()),
+                    Duplicates::First => {
+                        validate_incoming_comma_limit(part.value_comma_count, options)?;
+                        return Ok(());
+                    }
                     Duplicates::Last => {
                         let value = build_default_value(
                             raw_value,
@@ -425,6 +442,7 @@ pub(in crate::decode) fn process_scanned_part_custom(
     match values.ensure_parsed().entry(decoded_key) {
         Entry::Occupied(mut entry) => {
             if matches!(duplicates, Duplicates::First) {
+                validate_incoming_comma_limit(part.value_comma_count, options)?;
                 return Ok(());
             }
 
@@ -443,6 +461,43 @@ pub(in crate::decode) fn process_scanned_part_custom(
         }
     }
 
+    Ok(())
+}
+
+fn validate_incoming_comma_limit(
+    value_comma_count: usize,
+    options: &DecodeOptions,
+) -> Result<(), DecodeError> {
+    if options.comma && options.throw_on_limit_exceeded && value_comma_count > 0 {
+        list_limit_overflow((value_comma_count as u64).saturating_add(1), options)?;
+    }
+    Ok(())
+}
+
+fn validate_incoming_comma_limit_str(
+    raw_value: Option<&str>,
+    options: &DecodeOptions,
+) -> Result<(), DecodeError> {
+    if !options.comma || !options.throw_on_limit_exceeded {
+        return Ok(());
+    }
+    let Some(value) = raw_value else {
+        return Ok(());
+    };
+    if value.is_empty() {
+        return Ok(());
+    }
+    let mut comma_count = 0u64;
+    for byte in value.bytes() {
+        if byte == b',' {
+            comma_count = comma_count.saturating_add(1);
+            if comma_count >= options.list_limit as u64 {
+                return Err(DecodeError::ListLimitExceeded {
+                    limit: options.list_limit,
+                });
+            }
+        }
+    }
     Ok(())
 }
 

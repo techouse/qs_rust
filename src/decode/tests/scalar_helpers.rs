@@ -35,3 +35,25 @@ fn scalar_helpers_cover_custom_decoders_and_recursive_numeric_entity_nodes() {
         untouched_object
     );
 }
+
+#[test]
+fn numeric_entities_decode_astral_and_leading_zeros_and_keep_out_of_range_literal() {
+    // U24: astral plane (0x10000..=0x10FFFF)
+    assert_eq!(interpret_numeric_entities("&#65536;"), "\u{10000}");
+    assert_eq!(interpret_numeric_entities("&#128512;"), "😀");
+    assert_eq!(interpret_numeric_entities("&#1114111;"), "\u{10FFFF}");
+
+    // Leading zeros including all-zero NUL entity
+    assert_eq!(interpret_numeric_entities("&#0;"), "\0");
+    assert_eq!(interpret_numeric_entities("&#0000;"), "\0");
+    assert_eq!(interpret_numeric_entities("&#000065;"), "A");
+    assert_eq!(interpret_numeric_entities("&#00128512;"), "😀");
+
+    // Decision D4: out-of-range > 0x10FFFF and surrogates stay literal (including huge digit strings)
+    assert_eq!(interpret_numeric_entities("&#1114112;"), "&#1114112;");
+    assert_eq!(interpret_numeric_entities("&#55296;"), "&#55296;");
+    assert_eq!(interpret_numeric_entities("&#57343;"), "&#57343;");
+    assert_eq!(interpret_numeric_entities("&#4294967296;"), "&#4294967296;");
+    let huge = format!("&#1{};", "0".repeat(4300));
+    assert_eq!(interpret_numeric_entities(&huge), huge);
+}

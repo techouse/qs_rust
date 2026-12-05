@@ -35,6 +35,7 @@ fn combine_with_limit_flattens_overflow_appends_and_respects_throw_on_limit_exce
         ]
         .into(),
         max_index: 1,
+        generated_indices: None,
     };
     let next = Node::Array(vec![
         Node::scalar(Value::String("c".to_owned())),
@@ -54,6 +55,7 @@ fn combine_with_limit_flattens_overflow_appends_and_respects_throw_on_limit_exce
             ]
             .into(),
             max_index: 3,
+            generated_indices: None,
         }
     );
 
@@ -91,6 +93,7 @@ fn combine_with_limit_skips_undefined_items_inside_overflow_appends() {
     let current = Node::OverflowObject {
         entries: [("0".to_owned(), Node::scalar(Value::String("a".to_owned())))].into(),
         max_index: 0,
+        generated_indices: None,
     };
     let next = Node::Array(vec![
         Node::Undefined,
@@ -107,6 +110,59 @@ fn combine_with_limit_skips_undefined_items_inside_overflow_appends() {
             ]
             .into(),
             max_index: 1,
+            generated_indices: None,
+        }
+    );
+}
+
+#[test]
+fn combine_with_limit_skips_occupied_keys_past_max_safe_index_and_records_provenance() {
+    use std::collections::HashSet;
+
+    use crate::internal::overflow::MAX_SAFE_ARRAY_INDEX;
+
+    let max_safe = MAX_SAFE_ARRAY_INDEX;
+    let current = Node::OverflowObject {
+        entries: [
+            (
+                max_safe.to_string(),
+                Node::scalar(Value::String("x".to_owned())),
+            ),
+            (
+                (max_safe + 1).to_string(),
+                Node::scalar(Value::String("kept".to_owned())),
+            ),
+        ]
+        .into(),
+        max_index: max_safe,
+        generated_indices: None,
+    };
+    let combined = combine_with_limit(
+        current,
+        Node::scalar(Value::String("y".to_owned())),
+        &DecodeOptions::new(),
+    )
+    .unwrap();
+    assert_eq!(
+        combined,
+        Node::OverflowObject {
+            entries: [
+                (
+                    max_safe.to_string(),
+                    Node::scalar(Value::String("x".to_owned())),
+                ),
+                (
+                    (max_safe + 1).to_string(),
+                    Node::scalar(Value::String("kept".to_owned())),
+                ),
+                (
+                    (max_safe + 2).to_string(),
+                    Node::scalar(Value::String("y".to_owned())),
+                ),
+            ]
+            .into(),
+            max_index: max_safe + 2,
+            generated_indices: Some(HashSet::from([max_safe + 2])),
         }
     );
 }
@@ -326,10 +382,13 @@ fn mixed_indexed_and_scalar_list_growth_preserves_overflow_indices() {
             [
                 (
                     "0".to_owned(),
-                    Value::Array(vec![
-                        Value::String("x".to_owned()),
-                        Value::String("z".to_owned()),
-                    ]),
+                    Value::Object(
+                        [
+                            ("0".to_owned(), Value::String("x".to_owned())),
+                            ("1".to_owned(), Value::String("z".to_owned())),
+                        ]
+                        .into(),
+                    ),
                 ),
                 ("1".to_owned(), Value::String("y".to_owned())),
             ]
@@ -372,4 +431,135 @@ fn nested_mixed_list_growth_throws_cumulatively() {
     .unwrap_err();
 
     assert!(error.is_list_limit_exceeded());
+}
+
+#[test]
+fn right_hand_comma_overflow_matches_v6_17_1_combine_shapes() {
+    let options = DecodeOptions::new().with_comma(true).with_list_limit(2);
+
+    // a=x&a=b,c,d -> {"a": ["x", {"0": "b", "1": "c", "2": "d"}]}
+    let right_overflow = decode("a=x&a=b,c,d", &options).unwrap();
+    assert_eq!(
+        right_overflow.get("a"),
+        Some(&Value::Array(vec![
+            Value::String("x".to_owned()),
+            Value::Object(
+                [
+                    ("0".to_owned(), Value::String("b".to_owned())),
+                    ("1".to_owned(), Value::String("c".to_owned())),
+                    ("2".to_owned(), Value::String("d".to_owned())),
+                ]
+                .into(),
+            ),
+        ]))
+    );
+
+    // a=b,c,d&a=x -> {"a": {"0": "b", "1": "c", "2": "d", "3": "x"}}
+    let left_overflow = decode("a=b,c,d&a=x", &options).unwrap();
+    assert_eq!(
+        left_overflow.get("a"),
+        Some(&Value::Object(
+            [
+                ("0".to_owned(), Value::String("b".to_owned())),
+                ("1".to_owned(), Value::String("c".to_owned())),
+                ("2".to_owned(), Value::String("d".to_owned())),
+                ("3".to_owned(), Value::String("x".to_owned())),
+            ]
+            .into(),
+        ))
+    );
+
+    // a=b,c,d&a=e,f,g -> {"a": {"0": "b", "1": "c", "2": "d", "3": {"0": "e", "1": "f", "2": "g"}}}
+    let both_overflow = decode("a=b,c,d&a=e,f,g", &options).unwrap();
+    assert_eq!(
+        both_overflow.get("a"),
+        Some(&Value::Object(
+            [
+                ("0".to_owned(), Value::String("b".to_owned())),
+                ("1".to_owned(), Value::String("c".to_owned())),
+                ("2".to_owned(), Value::String("d".to_owned())),
+                (
+                    "3".to_owned(),
+                    Value::Object(
+                        [
+                            ("0".to_owned(), Value::String("e".to_owned())),
+                            ("1".to_owned(), Value::String("f".to_owned())),
+                            ("2".to_owned(), Value::String("g".to_owned())),
+                        ]
+                        .into(),
+                    ),
+                ),
+            ]
+            .into(),
+        ))
+    );
+}
+
+#[test]
+fn u16_zero_list_limit_and_duplicates_first_last_comma_semantics() {
+    // Scalar fields & allow_empty_lists at list_limit = 0 succeed in strict mode.
+    let zero_strict = DecodeOptions::new()
+        .with_list_limit(0)
+        .with_throw_on_limit_exceeded(true);
+    assert_eq!(
+        decode("a=b&c=d", &zero_strict).unwrap(),
+        [
+            ("a".to_owned(), Value::String("b".to_owned())),
+            ("c".to_owned(), Value::String("d".to_owned())),
+        ]
+        .into()
+    );
+    assert_eq!(
+        decode("a[]=", &zero_strict.clone().with_allow_empty_lists(true)).unwrap(),
+        [("a".to_owned(), Value::Array(vec![]))].into()
+    );
+
+    // Actual arrays still throw at list_limit = 0.
+    assert!(
+        decode("a[]=", &zero_strict)
+            .unwrap_err()
+            .is_list_limit_exceeded()
+    );
+    assert!(
+        decode("a[]=b", &zero_strict.clone().with_allow_empty_lists(true))
+            .unwrap_err()
+            .is_list_limit_exceeded()
+    );
+    assert!(
+        decode("a[0]=b", &zero_strict)
+            .unwrap_err()
+            .is_list_limit_exceeded()
+    );
+    assert!(
+        decode("a=b,c", &zero_strict.clone().with_comma(true))
+            .unwrap_err()
+            .is_list_limit_exceeded()
+    );
+
+    // Duplicates::First/Last do not count existing comma array against scalar duplicate.
+    let first_strict = DecodeOptions::new()
+        .with_comma(true)
+        .with_list_limit(2)
+        .with_duplicates(Duplicates::First)
+        .with_throw_on_limit_exceeded(true);
+    assert_eq!(
+        decode("a=x,y&a=z", &first_strict).unwrap().get("a"),
+        Some(&Value::Array(vec![
+            Value::String("x".to_owned()),
+            Value::String("y".to_owned()),
+        ]))
+    );
+
+    let last_strict = first_strict.clone().with_duplicates(Duplicates::Last);
+    assert_eq!(
+        decode("a=x,y&a=z", &last_strict).unwrap().get("a"),
+        Some(&Value::String("z".to_owned()))
+    );
+
+    // Incoming oversized comma group under Duplicates::First MUST still throw!
+    assert!(
+        decode("a=1&a=2,3,4", &first_strict)
+            .unwrap_err()
+            .is_list_limit_exceeded()
+    );
 }

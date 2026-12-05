@@ -34,6 +34,7 @@ fn list_builders_cover_limit_overflow_and_segment_decoding() {
             ]
             .into(),
             max_index: 2,
+            generated_indices: None,
         }
     );
 
@@ -196,6 +197,80 @@ fn bracketed_comma_groups_overflow_at_zero_outer_items() {
         Node::OverflowObject {
             entries,
             max_index: 0,
+            generated_indices: None,
         } if matches!(entries.get("0"), Some(Node::Array(inner)) if inner.len() == 2)
     ));
+}
+
+#[test]
+fn build_helpers_accept_zero_current_length_at_zero_limit_and_enforce_u64_lengths() {
+    let zero_strict = DecodeOptions::new()
+        .with_list_limit(0)
+        .with_throw_on_limit_exceeded(true);
+
+    // U16(a): scalar values with current_list_length == 0 succeed even at list_limit == 0.
+    assert_eq!(
+        parse_list_value("scalar", &zero_strict, 0).unwrap(),
+        scalar("scalar")
+    );
+    assert!(matches!(
+        parse_list_value_default_scanned(
+            "scalar",
+            ScannedPart::new("a=scalar"),
+            Charset::Utf8,
+            &zero_strict,
+            0,
+        )
+        .unwrap(),
+        ParsedFlatValue::Concrete(Value::String(ref text)) if text == "scalar"
+    ));
+
+    // Exact u64 lengths above 32-bit usize::MAX and at 2^53 - 1 + 1 reject strictly without truncation.
+    let strict_options = DecodeOptions::new()
+        .with_list_limit(20)
+        .with_throw_on_limit_exceeded(true);
+    for large_len in [
+        (usize::MAX as u64).saturating_add(1),
+        4_294_967_296u64,
+        9_007_199_254_740_992u64,
+    ] {
+        assert!(
+            parse_list_value("tail", &strict_options, large_len)
+                .unwrap_err()
+                .is_list_limit_exceeded()
+        );
+        assert!(
+            parse_list_value_default_scanned(
+                "tail",
+                ScannedPart::new("a=tail"),
+                Charset::Utf8,
+                &strict_options,
+                large_len,
+            )
+            .unwrap_err()
+            .is_list_limit_exceeded()
+        );
+        assert!(
+            build_direct_value(
+                Some("tail"),
+                ScannedPart::new("a=tail"),
+                Charset::Utf8,
+                &strict_options,
+                large_len,
+            )
+            .unwrap_err()
+            .is_list_limit_exceeded()
+        );
+        assert!(
+            build_custom_value(
+                Some("tail"),
+                ScannedPart::new("a=tail"),
+                Charset::Utf8,
+                &strict_options,
+                large_len,
+            )
+            .unwrap_err()
+            .is_list_limit_exceeded()
+        );
+    }
 }

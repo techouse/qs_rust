@@ -1,5 +1,7 @@
 //! Internal node tree used while decoding and merging structured data.
 
+use std::collections::HashSet;
+
 use indexmap::IndexMap;
 
 use crate::value::Value;
@@ -17,6 +19,8 @@ pub(crate) enum Node {
     Value(Value),
     /// A dense list node.
     Array(Vec<Node>),
+    /// A list created by an object-first `strictMerge` conflict wrap.
+    ConflictArray(Vec<Node>),
     /// An ordered object node.
     Object(IndexMap<String, Node>),
     /// A numeric-keyed object used once list growth has overflowed list rules.
@@ -24,7 +28,16 @@ pub(crate) enum Node {
         /// The accumulated entries.
         entries: IndexMap<String, Node>,
         /// The greatest numeric index observed so far.
-        max_index: usize,
+        max_index: u64,
+        /// Lazily tracked indices generated past `MAX_SAFE_ARRAY_INDEX`.
+        generated_indices: Option<HashSet<u64>>,
+    },
+    /// A map converted from a conflict array, tracking its next conflict index.
+    ConflictObject {
+        /// The accumulated entries.
+        entries: IndexMap<String, Node>,
+        /// The greatest numeric index observed so far.
+        max_index: u64,
     },
 }
 
@@ -43,6 +56,17 @@ impl Node {
     }
 
     pub(crate) fn is_map_like(&self) -> bool {
-        matches!(self, Self::Object(_) | Self::OverflowObject { .. })
+        matches!(
+            self,
+            Self::Object(_) | Self::OverflowObject { .. } | Self::ConflictObject { .. }
+        )
+    }
+
+    pub(crate) fn is_list_like(&self) -> bool {
+        matches!(self, Self::Array(_) | Self::ConflictArray(_))
+    }
+
+    pub(crate) fn is_container(&self) -> bool {
+        self.is_map_like() || self.is_list_like()
     }
 }

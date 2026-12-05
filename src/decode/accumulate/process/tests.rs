@@ -712,3 +712,142 @@ fn hard_limit_duplicate_combine_errors_propagate_from_direct_combine_helpers() {
     assert!(error.is_list_limit_exceeded());
     assert_eq!(error.list_limit(), Some(1));
 }
+
+#[test]
+fn duplicates_first_validates_incoming_comma_groups_across_all_five_process_paths() {
+    let options = DecodeOptions::new()
+        .with_comma(true)
+        .with_list_limit(2)
+        .with_duplicates(Duplicates::First)
+        .with_throw_on_limit_exceeded(true);
+
+    // 1. process_plain_part_default (Direct & Parsed)
+    let mut plain_direct = DefaultAccumulator::direct();
+    let mut tokens = 0usize;
+    process_plain_part_default("a=1", Some(1), &options, &mut plain_direct, &mut tokens).unwrap();
+    let err =
+        process_plain_part_default("a=2,3,4", Some(1), &options, &mut plain_direct, &mut tokens)
+            .unwrap_err();
+    assert!(err.is_list_limit_exceeded());
+
+    let mut plain_parsed = DefaultAccumulator::Parsed(Default::default());
+    tokens = 0;
+    process_plain_part_default("a=1", Some(1), &options, &mut plain_parsed, &mut tokens).unwrap();
+    let err =
+        process_plain_part_default("a=2,3,4", Some(1), &options, &mut plain_parsed, &mut tokens)
+            .unwrap_err();
+    assert!(err.is_list_limit_exceeded());
+
+    // 2. process_scanned_part_default_accumulator (Direct)
+    let mut scanned_direct = DefaultAccumulator::direct();
+    let mut has_struct = false;
+    tokens = 0;
+    process_scanned_part_default_accumulator(
+        ScannedPart::new("a=1"),
+        Charset::Utf8,
+        &options,
+        &mut scanned_direct,
+        &mut tokens,
+        &mut has_struct,
+    )
+    .unwrap();
+    let err = process_scanned_part_default_accumulator(
+        ScannedPart::new("a=2,3,4"),
+        Charset::Utf8,
+        &options,
+        &mut scanned_direct,
+        &mut tokens,
+        &mut has_struct,
+    )
+    .unwrap_err();
+    assert!(err.is_list_limit_exceeded());
+
+    // 3. process_query_part_default (ForceParsed) & process_scanned_part_default_with_mode (PreferConcrete)
+    let mut query_default = FlatValues::parsed();
+    tokens = 0;
+    has_struct = false;
+    process_query_part_default(
+        "a=1",
+        Charset::Utf8,
+        &options,
+        &mut query_default,
+        &mut tokens,
+        &mut has_struct,
+    )
+    .unwrap();
+    let err = process_query_part_default(
+        "a=2,3,4",
+        Charset::Utf8,
+        &options,
+        &mut query_default,
+        &mut tokens,
+        &mut has_struct,
+    )
+    .unwrap_err();
+    assert!(err.is_list_limit_exceeded());
+
+    let mut prefer_concrete = FlatValues::Concrete([("a".to_owned(), scalar("1"))].into());
+    tokens = 0;
+    has_struct = false;
+    let err = process_scanned_part_default_with_mode(
+        ScannedPart::new("a=2,3,4"),
+        Charset::Utf8,
+        &options,
+        &mut prefer_concrete,
+        &mut tokens,
+        &mut has_struct,
+        DefaultStorageMode::PreferConcrete,
+    )
+    .unwrap_err();
+    assert!(err.is_list_limit_exceeded());
+
+    // 4 & 5. process_scanned_part_custom and process_query_part_custom
+    let custom_options = options
+        .clone()
+        .with_decoder(Some(DecodeDecoder::new(|input, _, _| input.to_owned())));
+    let mut custom_scanned = FlatValues::parsed();
+    tokens = 0;
+    has_struct = false;
+    process_scanned_part_custom(
+        ScannedPart::new("a=1"),
+        Charset::Utf8,
+        &custom_options,
+        &mut custom_scanned,
+        &mut tokens,
+        &mut has_struct,
+    )
+    .unwrap();
+    let err = process_scanned_part_custom(
+        ScannedPart::new("a=2,3,4"),
+        Charset::Utf8,
+        &custom_options,
+        &mut custom_scanned,
+        &mut tokens,
+        &mut has_struct,
+    )
+    .unwrap_err();
+    assert!(err.is_list_limit_exceeded());
+
+    let mut custom_query = FlatValues::parsed();
+    tokens = 0;
+    has_struct = false;
+    process_query_part_custom(
+        "a=1",
+        Charset::Utf8,
+        &custom_options,
+        &mut custom_query,
+        &mut tokens,
+        &mut has_struct,
+    )
+    .unwrap();
+    let err = process_query_part_custom(
+        "a=2,3,4",
+        Charset::Utf8,
+        &custom_options,
+        &mut custom_query,
+        &mut tokens,
+        &mut has_struct,
+    )
+    .unwrap_err();
+    assert!(err.is_list_limit_exceeded());
+}
