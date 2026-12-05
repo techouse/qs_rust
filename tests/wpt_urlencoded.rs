@@ -320,3 +320,15 @@ fn curated_wpt_flat_encode_cases_match_wpt_compatible_preset() {
         );
     }
 }
+
+#[test]
+fn whatwg_format_matches_urlsearchparams_punctuation_rules() {
+    let encoded = encode(
+        &obj(vec![("a", s("*~()@/_ +é😀"))]),
+        &EncodeOptions::new()
+            .with_format(Format::Whatwg)
+            .with_list_format(ListFormat::Repeat),
+    )
+    .unwrap();
+    assert_eq!(encoded, "a=*%7E%28%29%40%2F_+%2B%C3%A9%F0%9F%98%80");
+}

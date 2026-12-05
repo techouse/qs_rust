@@ -502,6 +502,7 @@ pub(crate) fn cases() -> Vec<DecodeParityCase> {
     ];
     cases.extend(qs_6_15_3_cases());
     cases.extend(qs_6_16_0_cases());
+    cases.extend(qs_6_17_1_cases());
     cases
 }
 
@@ -828,6 +829,310 @@ fn qs_6_16_0_cases() -> Vec<DecodeParityCase> {
                 .with_comma(true)
                 .with_list_limit(2)
                 .with_throw_on_limit_exceeded(true),
+        ),
+    ]
+}
+
+fn qs_6_17_1_cases() -> Vec<DecodeParityCase> {
+    vec![
+        // U1: repeated strictMerge conflicts + numeric index overflow provenance
+        node_parse_case(
+            "repeated strict merge conflicts append instead of nesting",
+            "merging",
+            "a[z]=o&a=p&a[y]=q&[a]=r",
+            DecodeOptions::new(),
+        ),
+        node_parse_case(
+            "repeated strict merge conflicts throw at list limit",
+            "merging",
+            "a[z]=o&a=p&a[y]=q&[a]=r",
+            DecodeOptions::new()
+                .with_list_limit(2)
+                .with_throw_on_limit_exceeded(true),
+        ),
+        node_parse_case(
+            "primitive-first strict merge stays unmarked",
+            "merging",
+            "a=p&a[z]=o&a[y]=r&[a]=q",
+            DecodeOptions::new(),
+        ),
+        node_parse_case(
+            "numeric index over list limit keeps overflow provenance on append",
+            "list limits",
+            "a[21]=x&a=y",
+            DecodeOptions::new(),
+        ),
+        node_parse_case(
+            "numeric index over list limit shifts cleanly after scalar",
+            "list limits",
+            "a=y&a[21]=x",
+            DecodeOptions::new(),
+        ),
+        node_parse_case(
+            "overflow merge seeds max index from target numeric keys",
+            "list limits",
+            "a[30]=z&a[21]=x&a=y",
+            DecodeOptions::new(),
+        ),
+        // U2: 2-element colliding values enforce list_limit
+        node_parse_case(
+            "colliding primitives throw at list limit 1",
+            "list limits",
+            "[a]=x&a=y",
+            DecodeOptions::new()
+                .with_list_limit(1)
+                .with_throw_on_limit_exceeded(true),
+        ),
+        node_parse_case(
+            "colliding primitives softly overflow at list limit 1",
+            "list limits",
+            "[a]=x&a=y",
+            DecodeOptions::new().with_list_limit(1),
+        ),
+        node_parse_case(
+            "object-first strict merge throws at list limit 1",
+            "list limits",
+            "a[b]=x&a=y",
+            DecodeOptions::new()
+                .with_list_limit(1)
+                .with_throw_on_limit_exceeded(true),
+        ),
+        node_parse_case(
+            "object-first strict merge softly overflows at list limit 1",
+            "list limits",
+            "a[b]=x&a=y",
+            DecodeOptions::new().with_list_limit(1),
+        ),
+        // U3: empty-bracket check anchored at key/value split point
+        node_parse_case(
+            "empty bracket sequence in value does not bypass duplicates first",
+            "duplicates",
+            "a[b]=1&a[b]=2[]=3",
+            DecodeOptions::new().with_duplicates(Duplicates::First),
+        ),
+        node_parse_case(
+            "empty bracket sequence in value does not bypass duplicates last",
+            "duplicates",
+            "a[b]=1&a[b]=2[]=3",
+            DecodeOptions::new().with_duplicates(Duplicates::Last),
+        ),
+        node_parse_case(
+            "empty bracket sequence in comma value does not double-wrap",
+            "comma",
+            "a[b]=1,2[]=3",
+            DecodeOptions::new().with_comma(true),
+        ),
+        node_parse_case(
+            "mixed encoded empty bracket keys combine even when parse_lists is false",
+            "duplicates",
+            "a%5B]=1&a[%5d=2",
+            DecodeOptions::new()
+                .with_parse_lists(false)
+                .with_duplicates(Duplicates::First),
+        ),
+        // U6: allowDots only rewrites depth-0 dots; stray `]` clamps at depth 0
+        node_parse_case(
+            "dots inside bracket segments stay literal under allow dots",
+            "dot notation",
+            "outer[a.b]=1",
+            DecodeOptions::new().with_allow_dots(true),
+        ),
+        node_parse_case(
+            "stray closing brackets clamp depth before dotted segments",
+            "dot notation",
+            "a]].b[c.d]=e",
+            DecodeOptions::new().with_allow_dots(true),
+        ),
+        // U12: `]=` split precedence cases
+        node_parse_case(
+            "split on bracket equals inside value with nested brackets",
+            "brackets",
+            "a=b[c]=d",
+            DecodeOptions::new(),
+        ),
+        node_parse_case(
+            "split on percent encoded bracket equals",
+            "brackets",
+            "q=%5B1%5D=2",
+            DecodeOptions::new(),
+        ),
+        node_parse_case(
+            "split on encoded bracket equals with trailing close bracket",
+            "brackets",
+            "role=guest%5Bx%5Dy%5D=z",
+            DecodeOptions::new(),
+        ),
+        node_parse_case(
+            "split on encoded stray closing bracket equals",
+            "brackets",
+            "role=guest%5D=admin",
+            DecodeOptions::new(),
+        ),
+        // U16: arrayLimit 0 scalars/empty lists + duplicates first/last comma + right-hand comma overflow
+        node_parse_case(
+            "scalar fields succeed at strict list limit 0",
+            "list limits",
+            "a=b&c=d",
+            DecodeOptions::new()
+                .with_list_limit(0)
+                .with_throw_on_limit_exceeded(true),
+        ),
+        node_parse_case(
+            "allow empty lists succeeds at strict list limit 0",
+            "list limits",
+            "a[]=",
+            DecodeOptions::new()
+                .with_allow_empty_lists(true)
+                .with_list_limit(0)
+                .with_throw_on_limit_exceeded(true),
+        ),
+        node_parse_case(
+            "non-empty bracket list still throws at strict list limit 0",
+            "list limits",
+            "a[]=b",
+            DecodeOptions::new()
+                .with_allow_empty_lists(true)
+                .with_list_limit(0)
+                .with_throw_on_limit_exceeded(true),
+        ),
+        node_parse_case(
+            "duplicates first keeps existing comma array without exceeding strict limit",
+            "comma",
+            "a=x,y&a=z",
+            DecodeOptions::new()
+                .with_comma(true)
+                .with_list_limit(2)
+                .with_duplicates(Duplicates::First)
+                .with_throw_on_limit_exceeded(true),
+        ),
+        node_parse_case(
+            "duplicates last replaces existing comma array without exceeding strict limit",
+            "comma",
+            "a=x,y&a=z",
+            DecodeOptions::new()
+                .with_comma(true)
+                .with_list_limit(2)
+                .with_duplicates(Duplicates::Last)
+                .with_throw_on_limit_exceeded(true),
+        ),
+        node_parse_case(
+            "duplicates first still rejects oversized incoming comma group",
+            "comma",
+            "a=1&a=2,3,4",
+            DecodeOptions::new()
+                .with_comma(true)
+                .with_list_limit(2)
+                .with_duplicates(Duplicates::First)
+                .with_throw_on_limit_exceeded(true),
+        ),
+        node_parse_case(
+            "right-hand comma overflow stays nested in duplicate combine",
+            "comma",
+            "a=x&a=b,c,d",
+            DecodeOptions::new().with_comma(true).with_list_limit(2),
+        ),
+        node_parse_case(
+            "left-hand comma overflow appends scalar in duplicate combine",
+            "comma",
+            "a=b,c,d&a=x",
+            DecodeOptions::new().with_comma(true).with_list_limit(2),
+        ),
+        node_parse_case(
+            "two comma overflows keep right-hand nested in duplicate combine",
+            "comma",
+            "a=b,c,d&a=e,f,g",
+            DecodeOptions::new().with_comma(true).with_list_limit(2),
+        ),
+        // U17: interpretNumericEntities preserves comma arrays and comma-overflow containers
+        node_parse_case(
+            "interpret numeric entities preserves comma arrays in iso-8859-1",
+            "charset",
+            "a=%26%239786%3B,,%26%2344%3B",
+            DecodeOptions::new()
+                .with_comma(true)
+                .with_charset(Charset::Iso88591)
+                .with_interpret_numeric_entities(true),
+        ),
+        node_parse_case(
+            "interpret numeric entities preserves comma overflow objects",
+            "charset",
+            "a=b,c%20d,e%2Bf",
+            DecodeOptions::new()
+                .with_comma(true)
+                .with_list_limit(2)
+                .with_charset(Charset::Iso88591)
+                .with_interpret_numeric_entities(true),
+        ),
+        // U18: mixed-case %2e / %2E with decodeDotInKeys
+        node_parse_case(
+            "decode dot in keys handles mixed-case percent escapes",
+            "dot notation",
+            "a%252eb.c%252Ed=1",
+            DecodeOptions::new().with_decode_dot_in_keys(true),
+        ),
+        // U20: depth 0 single wrapping bracket strip
+        node_parse_case(
+            "depth zero strips one wrapping bracket pair",
+            "depth",
+            "[a]=b&[[c]]=d&[abc=v&[a]b=foo",
+            DecodeOptions::new().with_depth(0),
+        ),
+        // U21: sparse array occupied-slot counting and index-preserving placement
+        node_parse_case(
+            "sparse merge places indexed items without clobbering",
+            "merging",
+            "a[]=x&a[2]=z&a[1]=y",
+            DecodeOptions::new(),
+        ),
+        node_parse_case(
+            "sparse merge pushes colliding scalar to end and counts occupied slots",
+            "merging",
+            "a[]=new&a[19]=19&a[0]=0",
+            DecodeOptions::new(),
+        ),
+        node_parse_case(
+            "sparse array plus scalar counts occupied slots instead of holes",
+            "merging",
+            "a[19]=x&a=y",
+            DecodeOptions::new(),
+        ),
+        node_parse_case(
+            "sparse array plus append overflows when occupied slots exceed limit",
+            "list limits",
+            "a[1]=x&a[]=y&a[]=z",
+            DecodeOptions::new().with_list_limit(2),
+        ),
+        node_parse_case(
+            "sparse array plus append throws when occupied slots exceed strict limit",
+            "list limits",
+            "a[1]=x&a[]=y&a[]=z",
+            DecodeOptions::new()
+                .with_list_limit(2)
+                .with_throw_on_limit_exceeded(true),
+        ),
+        node_parse_case(
+            "nested sparse arrays merge recursively when colliding elements are lists",
+            "merging",
+            "a[1][0]=x&a[1][1]=y",
+            DecodeOptions::new(),
+        ),
+        // U23: parseArrays false retains outer 0 wrapper on overflow
+        node_parse_case(
+            "parse lists false retains outer 0 wrapper on empty-bracket overflow",
+            "list limits",
+            "a[]=1&a[]=2&a[]=3",
+            DecodeOptions::new()
+                .with_parse_lists(false)
+                .with_list_limit(2),
+        ),
+        // U24: astral numeric entities
+        node_parse_case(
+            "interpret numeric entities decodes astral code points",
+            "charset",
+            "a=%26%2365536%3B&b=%26%23128512%3B&c=%26%231114111%3B",
+            DecodeOptions::new()
+                .with_charset(Charset::Iso88591)
+                .with_interpret_numeric_entities(true),
         ),
     ]
 }

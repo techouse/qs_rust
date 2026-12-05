@@ -62,7 +62,11 @@ fn charset_strategy() -> impl Strategy<Value = Charset> {
 }
 
 fn format_strategy() -> impl Strategy<Value = Format> {
-    prop_oneof![Just(Format::Rfc3986), Just(Format::Rfc1738)]
+    prop_oneof![
+        Just(Format::Rfc3986),
+        Just(Format::Rfc1738),
+        Just(Format::Whatwg),
+    ]
 }
 
 fn whitelist_selector_strategy() -> impl Strategy<Value = WhitelistSelector> {
