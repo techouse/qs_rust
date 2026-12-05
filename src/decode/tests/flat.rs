@@ -3,8 +3,8 @@ use std::sync::{Arc, Mutex};
 use super::{
     DecodeDecoder, DecodeOptions, Delimiter, FlatValues, IndexMap, Node, ParsedFlatValue, Regex,
     Value, collect_pair_values, decode, decode_from_pairs_map, decode_pairs, finalize_flat,
-    parse_query_string_values, scan_structured_keys, stores_concrete_value, stores_parsed_value,
-    value_list_length_for_combine,
+    node_list_length_for_combine, parse_query_string_values, scan_structured_keys,
+    stores_concrete_value, stores_parsed_value, value_list_length_for_combine,
 };
 use crate::options::DecodeKind;
 
@@ -428,11 +428,68 @@ fn flat_value_helpers_cover_limits_lengths_and_undefined_outputs() {
             Node::OverflowObject {
                 entries: [("1".to_owned(), Node::scalar(Value::String("x".to_owned())))].into(),
                 max_index: 1,
+                generated_indices: None,
             },
             true,
         )
         .list_length_for_combine(),
         2
+    );
+
+    // Exact u64 lengths at 32-bit usize::MAX and 2^53 - 1 without usize narrowing/saturation.
+    let u32_max_overflow = Node::OverflowObject {
+        entries: [(
+            "4294967295".to_owned(),
+            Node::scalar(Value::String("x".to_owned())),
+        )]
+        .into(),
+        max_index: 4_294_967_295u64,
+        generated_indices: None,
+    };
+    assert_eq!(
+        node_list_length_for_combine(&u32_max_overflow),
+        4_294_967_296u64
+    );
+    assert_eq!(
+        ParsedFlatValue::parsed(u32_max_overflow, false).list_length_for_combine(),
+        4_294_967_296u64
+    );
+
+    let usize_max_overflow = Node::OverflowObject {
+        entries: [(
+            usize::MAX.to_string(),
+            Node::scalar(Value::String("x".to_owned())),
+        )]
+        .into(),
+        max_index: usize::MAX as u64,
+        generated_indices: None,
+    };
+    assert_eq!(
+        node_list_length_for_combine(&usize_max_overflow),
+        (usize::MAX as u64).saturating_add(1)
+    );
+    #[cfg(target_pointer_width = "32")]
+    assert_eq!(
+        node_list_length_for_combine(&usize_max_overflow),
+        4_294_967_296u64
+    );
+
+    let max_safe_overflow = Node::OverflowObject {
+        entries: [(
+            "9007199254740991".to_owned(),
+            Node::scalar(Value::String("x".to_owned())),
+        )]
+        .into(),
+        max_index: 9_007_199_254_740_991u64,
+        generated_indices: None,
+    };
+    assert_eq!(
+        node_list_length_for_combine(&max_safe_overflow),
+        9_007_199_254_740_992u64
+    );
+    assert_eq!(
+        ParsedFlatValue::parsed(max_safe_overflow, false).list_length_for_combine(),
+        9_007_199_254_740_992u64
     );
 
     assert_eq!(

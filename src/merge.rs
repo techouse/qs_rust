@@ -1,13 +1,15 @@
 //! Structured node merge logic used during decode.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 
 use indexmap::IndexMap;
 
 use crate::error::DecodeError;
 use crate::internal::node::Node;
 use crate::internal::overflow::{
-    array_to_numeric_object, finalize_list, max_numeric_index, parse_canonical_index,
+    array_to_numeric_object, finalize_list, finalize_list_occupied, max_numeric_index,
+    next_free_index, parse_canonical_index, parse_generated_index, prune_generated_indices,
+    record_generated_index, union_generated_indices,
 };
 use crate::options::DecodeOptions;
 
@@ -18,6 +20,18 @@ enum MergePhase {
     MapAwait,
     ArrayIter,
     ArrayAwait,
+}
+
+#[derive(Clone, Debug)]
+enum MapMode {
+    Plain,
+    Conflict {
+        max_index: u64,
+    },
+    Overflow {
+        max_index: u64,
+        generated_indices: Option<HashSet<u64>>,
+    },
 }
 
 /// Merges two internal decode nodes according to the configured list and
@@ -36,7 +50,7 @@ pub(crate) fn merge(
                 let target = frame.target.take().expect("start frame target missing");
                 let source = frame.source.take().expect("start frame source missing");
 
-                if source.is_null_source() {
+                if source.is_null_source() || source.is_undefined() {
                     finish_frame(&mut stack, &mut last_result, target);
                     continue;
                 }
@@ -44,90 +58,49 @@ pub(crate) fn merge(
                 if !source.is_map_like() {
                     match target {
                         Node::Array(target_items) => {
-                            if target_items.iter().any(Node::is_undefined) {
-                                let mut indexed = target_items;
-                                match source {
-                                    Node::Array(source_items) => {
-                                        if source_items.len() > indexed.len() {
-                                            indexed.resize(source_items.len(), Node::Undefined);
-                                        }
-
-                                        for (index, item) in source_items.into_iter().enumerate() {
-                                            if !item.is_undefined() {
-                                                indexed[index] = item;
-                                            }
-                                        }
-                                    }
-                                    other => indexed.push(other),
-                                }
-
-                                if !options.parse_lists && indexed.iter().any(Node::is_undefined) {
-                                    let entries = array_to_numeric_object(indexed, false);
-                                    finish_frame(
-                                        &mut stack,
-                                        &mut last_result,
-                                        Node::Object(entries),
-                                    );
-                                } else {
-                                    let result = finalize_list(indexed, options)?;
+                            match merge_list_with_non_map(target_items, false, source, options)? {
+                                ListNonMapOutcome::Finished(result) => {
                                     finish_frame(&mut stack, &mut last_result, result);
                                 }
-                                continue;
-                            }
-
-                            match source {
-                                Node::Array(source_items)
-                                    if array_all_map_like_or_undefined(&target_items)
-                                        && array_all_map_like_or_undefined(&source_items) =>
-                                {
-                                    frame.array_items = target_items;
-                                    frame.source_array = source_items;
+                                ListNonMapOutcome::ArrayIter {
+                                    array_items,
+                                    target_is_conflict,
+                                    source_array,
+                                } => {
+                                    frame.array_items = array_items;
+                                    frame.target_is_conflict_array = target_is_conflict;
+                                    frame.source_array = source_array;
                                     frame.array_index = 0;
                                     frame.phase = MergePhase::ArrayIter;
-                                    continue;
-                                }
-                                Node::Array(source_items) => {
-                                    let mut merged =
-                                        Vec::with_capacity(target_items.len() + source_items.len());
-                                    merged.extend(target_items);
-                                    merged.extend(
-                                        source_items
-                                            .into_iter()
-                                            .filter(|item| !item.is_undefined()),
-                                    );
-                                    let result = finalize_list(merged, options)?;
-                                    finish_frame(&mut stack, &mut last_result, result);
-                                    continue;
-                                }
-                                other => {
-                                    let mut merged = target_items;
-                                    merged.push(other);
-                                    let result = finalize_list(merged, options)?;
-                                    finish_frame(&mut stack, &mut last_result, result);
-                                    continue;
                                 }
                             }
+                            continue;
+                        }
+                        Node::ConflictArray(target_items) => {
+                            match merge_list_with_non_map(target_items, true, source, options)? {
+                                ListNonMapOutcome::Finished(result) => {
+                                    finish_frame(&mut stack, &mut last_result, result);
+                                }
+                                ListNonMapOutcome::ArrayIter {
+                                    array_items,
+                                    target_is_conflict,
+                                    source_array,
+                                } => {
+                                    frame.array_items = array_items;
+                                    frame.target_is_conflict_array = target_is_conflict;
+                                    frame.source_array = source_array;
+                                    frame.array_index = 0;
+                                    frame.phase = MergePhase::ArrayIter;
+                                }
+                            }
+                            continue;
                         }
                         Node::Object(mut entries) => match source {
-                            Node::Array(source_items) => {
-                                for (index, item) in source_items.into_iter().enumerate() {
-                                    if item.is_undefined() {
-                                        continue;
-                                    }
-
-                                    let key = index.to_string();
-                                    if let Some((_, _, existing)) = entries.get_full_mut(&key) {
-                                        let current = std::mem::replace(existing, Node::Undefined);
-                                        *existing = merge(current, item, options)?;
-                                    } else {
-                                        entries.insert(key, item);
-                                    }
-                                }
-                                finish_frame(&mut stack, &mut last_result, Node::Object(entries));
-                                continue;
-                            }
-                            Node::Undefined => {
-                                finish_frame(&mut stack, &mut last_result, Node::Object(entries));
+                            Node::Array(source_items) | Node::ConflictArray(source_items) => {
+                                frame.map_result = entries;
+                                frame.source_entries = array_to_entries(source_items);
+                                frame.map_mode = MapMode::Plain;
+                                frame.phase = MergePhase::MapIter;
                                 continue;
                             }
                             other => {
@@ -138,11 +111,13 @@ pub(crate) fn merge(
                                             Node::scalar(crate::value::Value::Bool(true)),
                                         );
                                     } else if !is_empty_legacy_scalar(&other) {
-                                        finish_frame(
-                                            &mut stack,
-                                            &mut last_result,
-                                            Node::Array(vec![Node::Object(entries), other]),
-                                        );
+                                        let result = limited_pair(
+                                            Node::Object(entries),
+                                            other,
+                                            options,
+                                            false,
+                                        )?;
+                                        finish_frame(&mut stack, &mut last_result, result);
                                         continue;
                                     }
                                     finish_frame(
@@ -153,10 +128,61 @@ pub(crate) fn merge(
                                     continue;
                                 }
 
+                                let result =
+                                    limited_pair(Node::Object(entries), other, options, true)?;
+                                finish_frame(&mut stack, &mut last_result, result);
+                                continue;
+                            }
+                        },
+                        Node::ConflictObject {
+                            mut entries,
+                            mut max_index,
+                        } => match source {
+                            Node::Array(source_items) | Node::ConflictArray(source_items) => {
+                                frame.map_result = entries;
+                                frame.source_entries = array_to_entries(source_items);
+                                frame.map_mode = MapMode::Conflict { max_index };
+                                frame.phase = MergePhase::MapIter;
+                                continue;
+                            }
+                            other => {
+                                if options.strict_merge {
+                                    let (next, next_str) =
+                                        next_free_index(&entries, max_index, options)?;
+                                    if options.throw_on_limit_exceeded
+                                        && next >= options.list_limit as u64
+                                    {
+                                        return Err(DecodeError::ListLimitExceeded {
+                                            limit: options.list_limit,
+                                        });
+                                    }
+                                    entries.insert(next_str, other);
+                                    max_index = next;
+                                    finish_frame(
+                                        &mut stack,
+                                        &mut last_result,
+                                        Node::ConflictObject { entries, max_index },
+                                    );
+                                    continue;
+                                }
+
+                                if let Some(key) = legacy_scalar_merge_key(&other) {
+                                    entries
+                                        .insert(key, Node::scalar(crate::value::Value::Bool(true)));
+                                } else if !is_empty_legacy_scalar(&other) {
+                                    let result = limited_pair(
+                                        Node::ConflictObject { entries, max_index },
+                                        other,
+                                        options,
+                                        false,
+                                    )?;
+                                    finish_frame(&mut stack, &mut last_result, result);
+                                    continue;
+                                }
                                 finish_frame(
                                     &mut stack,
                                     &mut last_result,
-                                    Node::Array(vec![Node::Object(entries), other]),
+                                    Node::ConflictObject { entries, max_index },
                                 );
                                 continue;
                             }
@@ -164,39 +190,44 @@ pub(crate) fn merge(
                         Node::OverflowObject {
                             mut entries,
                             mut max_index,
-                        } => {
-                            match source {
-                                Node::Array(source_items) => {
-                                    frame.map_result = entries;
-                                    frame.source_entries = source_items
-                                        .into_iter()
-                                        .enumerate()
-                                        .filter_map(|(index, item)| {
-                                            (!item.is_undefined())
-                                                .then(|| (index.to_string(), item))
-                                        })
-                                        .collect();
-                                    frame.track_overflow = true;
-                                    frame.max_index = Some(max_index);
-                                    frame.phase = MergePhase::MapIter;
-                                    continue;
-                                }
-                                Node::Undefined => {}
-                                other => {
-                                    max_index = max_index.saturating_add(1);
-                                    entries.insert(max_index.to_string(), other);
-                                }
+                            mut generated_indices,
+                        } => match source {
+                            Node::Array(source_items) | Node::ConflictArray(source_items) => {
+                                let pruned_gen =
+                                    prune_generated_indices(&entries, generated_indices);
+                                frame.map_result = entries;
+                                frame.source_entries = array_to_entries(source_items);
+                                frame.map_mode = MapMode::Overflow {
+                                    max_index,
+                                    generated_indices: pruned_gen,
+                                };
+                                frame.phase = MergePhase::MapIter;
+                                continue;
                             }
-
-                            finish_frame(
-                                &mut stack,
-                                &mut last_result,
-                                Node::OverflowObject { entries, max_index },
-                            );
+                            other => {
+                                let (next, next_str) =
+                                    next_free_index(&entries, max_index, options)?;
+                                entries.insert(next_str, other);
+                                max_index = next;
+                                record_generated_index(&mut generated_indices, next);
+                                finish_frame(
+                                    &mut stack,
+                                    &mut last_result,
+                                    Node::OverflowObject {
+                                        entries,
+                                        max_index,
+                                        generated_indices,
+                                    },
+                                );
+                                continue;
+                            }
+                        },
+                        Node::Undefined => {
+                            finish_frame(&mut stack, &mut last_result, source);
                             continue;
                         }
                         other => match source {
-                            Node::Array(source_items) => {
+                            Node::Array(source_items) | Node::ConflictArray(source_items) => {
                                 let mut merged =
                                     Vec::with_capacity(1usize.saturating_add(source_items.len()));
                                 merged.push(other);
@@ -208,117 +239,64 @@ pub(crate) fn merge(
                                 continue;
                             }
                             source_other => {
-                                finish_frame(
-                                    &mut stack,
-                                    &mut last_result,
-                                    Node::Array(vec![other, source_other]),
-                                );
+                                let result = limited_pair(other, source_other, options, false)?;
+                                finish_frame(&mut stack, &mut last_result, result);
                                 continue;
                             }
                         },
                     }
                 }
 
-                match (target, source) {
-                    (Node::Object(entries), Node::Object(source_entries)) => {
-                        let max_index = max_numeric_index(&entries);
-                        frame.map_result = entries;
-                        frame.source_entries = source_entries.into_iter().collect();
-                        frame.track_overflow = false;
-                        frame.max_index = max_index;
-                        frame.phase = MergePhase::MapIter;
+                match target {
+                    Node::Undefined => {
+                        finish_frame(&mut stack, &mut last_result, source);
+                        continue;
                     }
-                    (
-                        Node::Object(entries),
+                    Node::Array(target_items) => {
+                        setup_list_plus_map(target_items, false, source, frame);
+                    }
+                    Node::ConflictArray(target_items) => {
+                        setup_list_plus_map(target_items, true, source, frame);
+                    }
+                    Node::Object(_) | Node::OverflowObject { .. } | Node::ConflictObject { .. } => {
+                        setup_map_plus_map(target, source, frame);
+                    }
+                    other => match source {
                         Node::OverflowObject {
-                            entries: source_entries,
+                            entries,
                             max_index,
-                        },
-                    ) => {
-                        frame.max_index =
-                            Some(max_numeric_index(&entries).unwrap_or(0).max(max_index));
-                        frame.map_result = entries;
-                        frame.source_entries = source_entries.into_iter().collect();
-                        frame.track_overflow = true;
-                        frame.phase = MergePhase::MapIter;
-                    }
-                    (Node::OverflowObject { entries, max_index }, Node::Object(source_entries)) => {
-                        let mut tracked = Some(max_index);
-                        if let Some(source_max) = max_numeric_index(&source_entries) {
-                            tracked = Some(tracked.unwrap_or(0).max(source_max));
+                            generated_indices,
+                        } => {
+                            let shifted = shift_overflow_for_scalar(
+                                other,
+                                entries,
+                                max_index,
+                                generated_indices,
+                                options,
+                            )?;
+                            finish_frame(&mut stack, &mut last_result, shifted);
+                            continue;
                         }
-                        frame.max_index = tracked;
-                        frame.map_result = entries;
-                        frame.source_entries = source_entries.into_iter().collect();
-                        frame.track_overflow = true;
-                        frame.phase = MergePhase::MapIter;
-                    }
-                    (
-                        Node::OverflowObject { entries, max_index },
-                        Node::OverflowObject {
-                            entries: source_entries,
-                            max_index: source_max,
-                        },
-                    ) => {
-                        frame.max_index = Some(max_index.max(source_max));
-                        frame.map_result = entries;
-                        frame.source_entries = source_entries.into_iter().collect();
-                        frame.track_overflow = true;
-                        frame.phase = MergePhase::MapIter;
-                    }
-                    (Node::Array(target_items), source_map) => {
-                        let source_is_overflow = matches!(source_map, Node::OverflowObject { .. });
-                        let initial_max = target_items.len().checked_sub(1);
-                        frame.map_result = array_to_numeric_object(target_items, false);
-                        frame.max_index = match (&source_map, initial_max) {
-                            (Node::OverflowObject { max_index, .. }, Some(current)) => {
-                                Some(current.max(*max_index))
-                            }
-                            (Node::OverflowObject { max_index, .. }, None) => Some(*max_index),
-                            (_, max) => max,
-                        };
-                        frame.source_entries = map_entries(source_map);
-                        frame.track_overflow = source_is_overflow;
-                        frame.phase = MergePhase::MapIter;
-                    }
-                    (Node::Undefined, source_map) => {
-                        finish_frame(&mut stack, &mut last_result, source_map);
-                        continue;
-                    }
-                    (other, Node::OverflowObject { entries, max_index }) => {
-                        let mut shifted = IndexMap::with_capacity(entries.len() + 1);
-                        shifted.insert("0".to_owned(), other);
-                        for (key, value) in entries {
-                            if let Some(index) = parse_canonical_index(&key) {
-                                shifted.insert((index + 1).to_string(), value);
-                            } else {
-                                shifted.insert(key, value);
-                            }
+                        source_map => {
+                            let result = finalize_list(vec![other, source_map], options)?;
+                            finish_frame(&mut stack, &mut last_result, result);
+                            continue;
                         }
-
-                        finish_frame(
-                            &mut stack,
-                            &mut last_result,
-                            Node::OverflowObject {
-                                entries: shifted,
-                                max_index: max_index + 1,
-                            },
-                        );
-                        continue;
-                    }
-                    (other, source_map) => {
-                        let result = finalize_list(vec![other, source_map], options)?;
-                        finish_frame(&mut stack, &mut last_result, result);
-                        continue;
-                    }
+                    },
                 }
             }
             MergePhase::MapIter => {
                 if let Some((key, value)) = frame.source_entries.pop_front() {
-                    if frame.track_overflow
-                        && let Some(index) = parse_canonical_index(&key)
-                    {
-                        frame.max_index = Some(frame.max_index.unwrap_or(index).max(index));
+                    if let Some(index) = parse_canonical_index(&key) {
+                        match &mut frame.map_mode {
+                            MapMode::Overflow { max_index, .. }
+                            | MapMode::Conflict { max_index } => {
+                                if index > *max_index {
+                                    *max_index = index;
+                                }
+                            }
+                            MapMode::Plain => {}
+                        }
                     }
 
                     if let Some((slot_index, _, existing)) = frame.map_result.get_full_mut(&key) {
@@ -332,13 +310,18 @@ pub(crate) fn merge(
                     continue;
                 }
 
-                let result = if frame.track_overflow {
-                    Node::OverflowObject {
-                        entries: std::mem::take(&mut frame.map_result),
-                        max_index: frame.max_index.unwrap_or(0),
-                    }
-                } else {
-                    Node::Object(std::mem::take(&mut frame.map_result))
+                let entries = std::mem::take(&mut frame.map_result);
+                let result = match std::mem::replace(&mut frame.map_mode, MapMode::Plain) {
+                    MapMode::Plain => Node::Object(entries),
+                    MapMode::Conflict { max_index } => Node::ConflictObject { entries, max_index },
+                    MapMode::Overflow {
+                        max_index,
+                        generated_indices,
+                    } => Node::OverflowObject {
+                        entries,
+                        max_index,
+                        generated_indices,
+                    },
                 };
                 finish_frame(&mut stack, &mut last_result, result);
             }
@@ -360,7 +343,11 @@ pub(crate) fn merge(
                             false,
                         ))
                     } else {
-                        finalize_list(std::mem::take(&mut frame.array_items), options)?
+                        finalize_list_occupied(
+                            std::mem::take(&mut frame.array_items),
+                            frame.target_is_conflict_array,
+                            options,
+                        )?
                     };
                     finish_frame(&mut stack, &mut last_result, result);
                     continue;
@@ -369,19 +356,25 @@ pub(crate) fn merge(
                 let index = frame.array_index;
                 frame.array_index += 1;
                 let item = std::mem::replace(&mut frame.source_array[index], Node::Undefined);
+                if item.is_undefined() {
+                    continue;
+                }
 
-                if index < frame.array_items.len() {
-                    if item.is_undefined() {
-                        continue;
+                if index < frame.array_items.len() && !frame.array_items[index].is_undefined() {
+                    if frame.array_items[index].is_container() && item.is_container() {
+                        let child_target =
+                            std::mem::replace(&mut frame.array_items[index], Node::Undefined);
+                        frame.pending_array_index = Some(index);
+                        frame.phase = MergePhase::ArrayAwait;
+                        stack.push(MergeFrame::start(child_target, item, options));
+                    } else {
+                        frame.array_items.push(item);
                     }
-
-                    let child_target =
-                        std::mem::replace(&mut frame.array_items[index], Node::Undefined);
-                    frame.pending_array_index = Some(index);
-                    frame.phase = MergePhase::ArrayAwait;
-                    stack.push(MergeFrame::start(child_target, item, options));
                 } else {
-                    frame.array_items.push(item);
+                    if index >= frame.array_items.len() {
+                        frame.array_items.resize(index + 1, Node::Undefined);
+                    }
+                    frame.array_items[index] = item;
                 }
             }
             MergePhase::ArrayAwait => {
@@ -399,6 +392,296 @@ pub(crate) fn merge(
     Ok(last_result.expect("merge root result missing"))
 }
 
+enum ListNonMapOutcome {
+    Finished(Node),
+    ArrayIter {
+        array_items: Vec<Node>,
+        target_is_conflict: bool,
+        source_array: Vec<Node>,
+    },
+}
+
+fn merge_list_with_non_map(
+    target_items: Vec<Node>,
+    target_is_conflict: bool,
+    source: Node,
+    options: &DecodeOptions,
+) -> Result<ListNonMapOutcome, DecodeError> {
+    match source {
+        Node::Array(source_items) | Node::ConflictArray(source_items) => {
+            Ok(ListNonMapOutcome::ArrayIter {
+                array_items: target_items,
+                target_is_conflict,
+                source_array: source_items,
+            })
+        }
+        other => {
+            if !options.parse_lists && target_items.iter().any(Node::is_undefined) {
+                let mut merged = target_items;
+                merged.push(other);
+                let entries = array_to_numeric_object(merged, false);
+                return Ok(ListNonMapOutcome::Finished(Node::Object(entries)));
+            }
+
+            let next_index = target_items.len() as u64;
+            let exceeds = target_items.len() >= options.list_limit
+                && target_items
+                    .iter()
+                    .filter(|item| !item.is_undefined())
+                    .count()
+                    >= options.list_limit;
+            if exceeds {
+                if options.throw_on_limit_exceeded {
+                    return Err(DecodeError::ListLimitExceeded {
+                        limit: options.list_limit,
+                    });
+                }
+                let mut merged = target_items;
+                merged.push(other);
+                let entries = array_to_numeric_object(merged, false);
+                return Ok(ListNonMapOutcome::Finished(Node::OverflowObject {
+                    entries,
+                    max_index: next_index,
+                    generated_indices: None,
+                }));
+            }
+
+            let mut merged = target_items;
+            merged.push(other);
+            let result = if target_is_conflict {
+                Node::ConflictArray(merged)
+            } else {
+                Node::Array(merged)
+            };
+            Ok(ListNonMapOutcome::Finished(result))
+        }
+    }
+}
+
+fn setup_list_plus_map(
+    target_items: Vec<Node>,
+    target_is_conflict: bool,
+    source: Node,
+    frame: &mut MergeFrame<'_>,
+) {
+    let target_len = target_items.len();
+    let target_entries = array_to_numeric_object(target_items, false);
+    match source {
+        Node::OverflowObject {
+            entries: source_entries,
+            max_index: source_max,
+            generated_indices: source_gen,
+        } => {
+            let pruned_gen = prune_generated_indices(&source_entries, source_gen);
+            let seeded_max = max_numeric_index(&target_entries)
+                .unwrap_or(0)
+                .max(source_max);
+            frame.map_result = target_entries;
+            frame.source_entries = source_entries.into_iter().collect();
+            frame.map_mode = MapMode::Overflow {
+                max_index: seeded_max,
+                generated_indices: pruned_gen,
+            };
+        }
+        other_map => {
+            frame.map_result = target_entries;
+            frame.source_entries = map_entries(other_map);
+            frame.map_mode = if target_is_conflict {
+                MapMode::Conflict {
+                    max_index: target_len.saturating_sub(1) as u64,
+                }
+            } else {
+                MapMode::Plain
+            };
+        }
+    }
+    frame.phase = MergePhase::MapIter;
+}
+
+fn setup_map_plus_map(target: Node, source: Node, frame: &mut MergeFrame<'_>) {
+    let (target_entries, target_mode) = unpack_map(target);
+    let (source_entries, source_mode) = unpack_map(source);
+
+    frame.map_mode = match (target_mode, source_mode) {
+        (
+            MapMode::Overflow {
+                max_index: t_max,
+                generated_indices: t_gen,
+            },
+            MapMode::Overflow {
+                max_index: s_max,
+                generated_indices: s_gen,
+            },
+        ) => MapMode::Overflow {
+            max_index: t_max.max(s_max),
+            generated_indices: union_generated_indices(
+                prune_generated_indices(&target_entries, t_gen),
+                prune_generated_indices(&source_entries, s_gen),
+            ),
+        },
+        (
+            MapMode::Overflow {
+                max_index: t_max,
+                generated_indices: t_gen,
+            },
+            _,
+        ) => MapMode::Overflow {
+            max_index: t_max,
+            generated_indices: prune_generated_indices(&target_entries, t_gen),
+        },
+        (
+            _,
+            MapMode::Overflow {
+                max_index: s_max,
+                generated_indices: s_gen,
+            },
+        ) => MapMode::Overflow {
+            max_index: max_numeric_index(&target_entries).unwrap_or(0).max(s_max),
+            generated_indices: prune_generated_indices(&source_entries, s_gen),
+        },
+        (MapMode::Conflict { max_index: t_max }, _) => MapMode::Conflict { max_index: t_max },
+        (MapMode::Plain, _) => MapMode::Plain,
+    };
+
+    frame.map_result = target_entries;
+    frame.source_entries = source_entries.into_iter().collect();
+    frame.phase = MergePhase::MapIter;
+}
+
+fn unpack_map(node: Node) -> (IndexMap<String, Node>, MapMode) {
+    match node {
+        Node::Object(entries) => (entries, MapMode::Plain),
+        Node::ConflictObject { entries, max_index } => (entries, MapMode::Conflict { max_index }),
+        Node::OverflowObject {
+            entries,
+            max_index,
+            generated_indices,
+        } => (
+            entries,
+            MapMode::Overflow {
+                max_index,
+                generated_indices,
+            },
+        ),
+        _ => unreachable!("unpack_map called on non-map node"),
+    }
+}
+
+fn shift_overflow_for_scalar(
+    target: Node,
+    entries: IndexMap<String, Node>,
+    max_index: u64,
+    generated_indices: Option<HashSet<u64>>,
+    options: &DecodeOptions,
+) -> Result<Node, DecodeError> {
+    let source_entries: Vec<(String, Node)> = entries.into_iter().collect();
+    let mut shiftable: Vec<(u64, usize)> = Vec::new();
+    let mut explicit_keys: HashSet<&str> = HashSet::new();
+
+    for (entry_pos, (key, _)) in source_entries.iter().enumerate() {
+        if let Some(old_idx) = parse_canonical_index(key)
+            .or_else(|| parse_generated_index(key, max_index, generated_indices.as_ref()))
+        {
+            shiftable.push((old_idx, entry_pos));
+        } else {
+            explicit_keys.insert(key.as_str());
+        }
+    }
+
+    shiftable.sort_unstable();
+
+    let mut dest_key_by_entry_pos: Vec<Option<String>> = vec![None; source_entries.len()];
+    let mut last_assigned_dest: Option<u64> = None;
+    let mut result_generated_indices: Option<HashSet<u64>> = None;
+    let mut result_max = max_index
+        .checked_add(1)
+        .ok_or(DecodeError::ListLimitExceeded {
+            limit: options.list_limit,
+        })?;
+
+    for (old_idx, entry_pos) in shiftable {
+        let base = old_idx
+            .checked_add(1)
+            .ok_or(DecodeError::ListLimitExceeded {
+                limit: options.list_limit,
+            })?;
+        let mut dest = if let Some(prev) = last_assigned_dest {
+            let min_next = prev.checked_add(1).ok_or(DecodeError::ListLimitExceeded {
+                limit: options.list_limit,
+            })?;
+            base.max(min_next)
+        } else {
+            base
+        };
+
+        let mut dest_str = dest.to_string();
+        while explicit_keys.contains(dest_str.as_str()) {
+            dest = dest.checked_add(1).ok_or(DecodeError::ListLimitExceeded {
+                limit: options.list_limit,
+            })?;
+            dest_str = dest.to_string();
+        }
+
+        dest_key_by_entry_pos[entry_pos] = Some(dest_str);
+        last_assigned_dest = Some(dest);
+        record_generated_index(&mut result_generated_indices, dest);
+        if dest > result_max {
+            result_max = dest;
+        }
+    }
+
+    let mut shifted = IndexMap::with_capacity(source_entries.len() + 1);
+    shifted.insert("0".to_owned(), target);
+    for (entry_pos, (key, value)) in source_entries.into_iter().enumerate() {
+        let dest_key = dest_key_by_entry_pos[entry_pos].take().unwrap_or(key);
+        shifted.insert(dest_key, value);
+    }
+
+    Ok(Node::OverflowObject {
+        entries: shifted,
+        max_index: result_max,
+        generated_indices: result_generated_indices,
+    })
+}
+
+fn limited_pair(
+    first: Node,
+    second: Node,
+    options: &DecodeOptions,
+    mark_conflict: bool,
+) -> Result<Node, DecodeError> {
+    if 2 > options.list_limit {
+        if options.throw_on_limit_exceeded {
+            return Err(DecodeError::ListLimitExceeded {
+                limit: options.list_limit,
+            });
+        }
+        let mut entries = IndexMap::with_capacity(2);
+        entries.insert("0".to_owned(), first);
+        entries.insert("1".to_owned(), second);
+        return Ok(Node::OverflowObject {
+            entries,
+            max_index: 1,
+            generated_indices: None,
+        });
+    }
+
+    let pair = vec![first, second];
+    Ok(if mark_conflict {
+        Node::ConflictArray(pair)
+    } else {
+        Node::Array(pair)
+    })
+}
+
+fn array_to_entries(items: Vec<Node>) -> VecDeque<(String, Node)> {
+    items
+        .into_iter()
+        .enumerate()
+        .filter_map(|(index, item)| (!item.is_undefined()).then(|| (index.to_string(), item)))
+        .collect()
+}
+
 struct MergeFrame<'a> {
     phase: MergePhase,
     target: Option<Node>,
@@ -407,10 +690,10 @@ struct MergeFrame<'a> {
     options: &'a DecodeOptions,
     map_result: IndexMap<String, Node>,
     source_entries: VecDeque<(String, Node)>,
-    track_overflow: bool,
-    max_index: Option<usize>,
+    map_mode: MapMode,
     pending_map_index: Option<usize>,
     array_items: Vec<Node>,
+    target_is_conflict_array: bool,
     source_array: Vec<Node>,
     array_index: usize,
     pending_array_index: Option<usize>,
@@ -425,10 +708,10 @@ impl<'a> MergeFrame<'a> {
             options,
             map_result: IndexMap::new(),
             source_entries: VecDeque::new(),
-            track_overflow: false,
-            max_index: None,
+            map_mode: MapMode::Plain,
             pending_map_index: None,
             array_items: Vec::new(),
+            target_is_conflict_array: false,
             source_array: Vec::new(),
             array_index: 0,
             pending_array_index: None,
@@ -443,16 +726,11 @@ fn finish_frame(stack: &mut Vec<MergeFrame<'_>>, last_result: &mut Option<Node>,
 
 fn map_entries(node: Node) -> VecDeque<(String, Node)> {
     match node {
-        Node::Object(entries) => entries.into_iter().collect(),
-        Node::OverflowObject { entries, .. } => entries.into_iter().collect(),
+        Node::Object(entries)
+        | Node::OverflowObject { entries, .. }
+        | Node::ConflictObject { entries, .. } => entries.into_iter().collect(),
         _ => VecDeque::new(),
     }
-}
-
-fn array_all_map_like_or_undefined(items: &[Node]) -> bool {
-    items
-        .iter()
-        .all(|item| item.is_undefined() || item.is_map_like())
 }
 
 fn legacy_scalar_merge_key(node: &Node) -> Option<String> {

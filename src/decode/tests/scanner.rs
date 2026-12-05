@@ -261,16 +261,97 @@ fn bracket_suffix_comma_values_become_nested_arrays() {
         ])]))
     );
 
+    // U3 (25257d9): `[]=` inside a value must NOT trigger bracket-suffix wrapping.
     let raw_part_marker = decode("a[b]=1,2[]=", &DecodeOptions::new().with_comma(true)).unwrap();
     assert_eq!(
         raw_part_marker.get("a"),
         Some(&Value::Object(
             [(
                 "b".to_owned(),
-                Value::Array(vec![Value::Array(vec![
+                Value::Array(vec![
                     Value::String("1".to_owned()),
                     Value::String("2[]=".to_owned()),
-                ])]),
+                ]),
+            )]
+            .into()
+        ))
+    );
+}
+
+#[test]
+fn empty_bracket_assignment_anchors_strictly_at_key_value_split() {
+    // Literal and percent-encoded empty-bracket forms at key/value split point.
+    for part in [
+        "a[]=1",
+        "a%5B%5D=1",
+        "a%5b%5d=1",
+        "a%5B]=1",
+        "a%5b]=1",
+        "a[%5D=1",
+        "a[%5d=1",
+        "[]=1",
+    ] {
+        assert!(
+            ScannedPart::new(part).has_bracket_suffix_assignment,
+            "expected bracket suffix assignment for {part:?}"
+        );
+    }
+
+    // Bare `a[]` without `=` and `[]=` inside values MUST NOT match.
+    for part in [
+        "a[]",
+        "a%5B%5D",
+        "a[b]=2[]=3",
+        "a[b]=1,2[]=3",
+        "a[b]=%5B%5D=x",
+    ] {
+        assert!(
+            !ScannedPart::new(part).has_bracket_suffix_assignment,
+            "did not expect bracket suffix assignment for {part:?}"
+        );
+    }
+
+    // HPP duplicate bypass protection: value containing `[]=` respects Duplicates::First/Last.
+    let first = decode(
+        "a[b]=1&a[b]=2[]=3",
+        &DecodeOptions::new().with_duplicates(crate::Duplicates::First),
+    )
+    .unwrap();
+    assert_eq!(
+        first.get("a"),
+        Some(&Value::Object(
+            [("b".to_owned(), Value::String("1".to_owned()))].into()
+        ))
+    );
+    let last = decode(
+        "a[b]=1&a[b]=2[]=3",
+        &DecodeOptions::new().with_duplicates(crate::Duplicates::Last),
+    )
+    .unwrap();
+    assert_eq!(
+        last.get("a"),
+        Some(&Value::Object(
+            [("b".to_owned(), Value::String("2[]=3".to_owned()))].into()
+        ))
+    );
+
+    // Mixed-encoded empty-bracket keys combine even with parse_lists = false and Duplicates::First.
+    let mixed = decode(
+        "a%5B]=1&a[%5d=2",
+        &DecodeOptions::new()
+            .with_parse_lists(false)
+            .with_duplicates(crate::Duplicates::First),
+    )
+    .unwrap();
+    assert_eq!(
+        mixed.get("a"),
+        Some(&Value::Object(
+            [(
+                "0".to_owned(),
+                Value::Array(vec![
+                    Value::String("1".to_owned()),
+                    Value::String("2".to_owned()),
+                ]),
             )]
             .into()
         ))

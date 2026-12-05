@@ -151,7 +151,9 @@ fn parse_object(
         if let Some(index) = parse_canonical_index(&clean_root)
             && root != clean_root
         {
-            if index < options.list_limit {
+            if index < options.list_limit as u64 {
+                let index = usize::try_from(index)
+                    .expect("canonical index below list_limit must fit in usize");
                 let mut items = Vec::with_capacity(index + 1);
                 let mut moved_leaf = Some(leaf);
                 for slot in 0..=index {
@@ -170,6 +172,15 @@ fn parse_object(
                     limit: options.list_limit,
                 });
             }
+
+            let mut entries = IndexMap::new();
+            entries.insert(clean_root, leaf);
+            leaf = Node::OverflowObject {
+                entries,
+                max_index: index,
+                generated_indices: None,
+            };
+            continue;
         }
 
         let mut object = IndexMap::new();

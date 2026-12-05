@@ -34,12 +34,12 @@ impl DirectBuiltValue {
 fn parse_list_value(
     value: &str,
     options: &DecodeOptions,
-    current_list_length: usize,
+    current_list_length: u64,
 ) -> Result<Node, DecodeError> {
     if options.comma && !value.is_empty() && value.contains(',') {
         let comma_count = value.bytes().filter(|byte| *byte == b',').count();
         if options.throw_on_limit_exceeded {
-            list_limit_overflow(comma_count.saturating_add(1), options)?;
+            list_limit_overflow((comma_count as u64).saturating_add(1), options)?;
         }
 
         let mut items = Vec::with_capacity(comma_count + 1);
@@ -57,7 +57,10 @@ fn parse_list_value(
         return Ok(Node::Array(items));
     }
 
-    if options.throw_on_limit_exceeded && current_list_length >= options.list_limit {
+    if options.throw_on_limit_exceeded
+        && current_list_length > 0
+        && current_list_length >= options.list_limit as u64
+    {
         return Err(DecodeError::ListLimitExceeded {
             limit: options.list_limit,
         });
@@ -89,7 +92,7 @@ fn parse_list_value_default_scanned(
     part: ScannedPart<'_>,
     charset: Charset,
     options: &DecodeOptions,
-    current_list_length: usize,
+    current_list_length: u64,
 ) -> Result<ParsedFlatValue, DecodeError> {
     let needs_numeric_entities = options.interpret_numeric_entities
         && matches!(charset, Charset::Iso88591)
@@ -98,7 +101,7 @@ fn parse_list_value_default_scanned(
 
     if options.comma && !value.is_empty() && part.value_comma_count > 0 {
         if options.throw_on_limit_exceeded {
-            list_limit_overflow(part.value_comma_count.saturating_add(1), options)?;
+            list_limit_overflow((part.value_comma_count as u64).saturating_add(1), options)?;
         }
 
         let mut items = Vec::with_capacity(part.value_comma_count + 1);
@@ -149,7 +152,10 @@ fn parse_list_value_default_scanned(
         return Ok(ParsedFlatValue::concrete(Value::Array(items)));
     }
 
-    if options.throw_on_limit_exceeded && current_list_length >= options.list_limit {
+    if options.throw_on_limit_exceeded
+        && current_list_length > 0
+        && current_list_length >= options.list_limit as u64
+    {
         return Err(DecodeError::ListLimitExceeded {
             limit: options.list_limit,
         });
@@ -193,7 +199,7 @@ pub(super) fn build_default_value(
     part: ScannedPart<'_>,
     effective_charset: Charset,
     options: &DecodeOptions,
-    current_list_length: usize,
+    current_list_length: u64,
     mode: DefaultStorageMode,
 ) -> Result<ParsedFlatValue, DecodeError> {
     let mut value = build_direct_value(
@@ -225,7 +231,7 @@ pub(super) fn build_direct_value(
     part: ScannedPart<'_>,
     effective_charset: Charset,
     options: &DecodeOptions,
-    current_list_length: usize,
+    current_list_length: u64,
 ) -> Result<DirectBuiltValue, DecodeError> {
     let mut value = match raw_value {
         None => {
@@ -265,7 +271,7 @@ pub(super) fn build_direct_value(
 
     value = match value {
         DirectBuiltValue::Concrete(Value::Array(items)) => {
-            if list_limit_overflow(items.len(), options)? {
+            if list_limit_overflow(items.len() as u64, options)? {
                 DirectBuiltValue::Promote(ParsedFlatValue::parsed(
                     overflow_from_items(items.into_iter().map(node_from_value).collect()),
                     false,
@@ -292,7 +298,7 @@ pub(super) fn build_custom_value(
     part: ScannedPart<'_>,
     effective_charset: Charset,
     options: &DecodeOptions,
-    current_list_length: usize,
+    current_list_length: u64,
 ) -> Result<ParsedFlatValue, DecodeError> {
     let mut value = match raw_value {
         None => {
