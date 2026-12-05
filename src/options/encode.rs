@@ -110,6 +110,11 @@ impl EncodeOptions {
     }
 
     /// Sets the percent-encoding flavor used for strings.
+    ///
+    /// - [`Format::Rfc3986`] (default): spaces as `%20`, `A-Za-z0-9-._~` unencoded.
+    /// - [`Format::Rfc1738`]: spaces as `+`, `A-Za-z0-9-._~()` unencoded.
+    /// - [`Format::Whatwg`]: UTF-8 wire output matches WHATWG `URLSearchParams`
+    ///   (`A-Za-z0-9-._*` unencoded, spaces as `+`, `~`/`(`/`)` percent-encoded).
     pub fn with_format(mut self, format: Format) -> Self {
         self.format = format;
         self
@@ -143,6 +148,11 @@ impl EncodeOptions {
     }
 
     /// Enables or disables emitting empty arrays.
+    ///
+    /// The key prefix is percent-encoded when [`Self::encode`] is enabled and
+    /// [`Self::encode_values_only`] is `false`, formatted with the selected
+    /// [`Format`] (`%20` → `+` for [`Format::Rfc1738`] and [`Format::Whatwg`]),
+    /// and emitted with a literal trailing `[]`.
     pub fn with_allow_empty_lists(mut self, allow_empty_lists: bool) -> Self {
         self.allow_empty_lists = allow_empty_lists;
         self
@@ -238,6 +248,9 @@ impl EncodeOptions {
 
     /// Enables or disables percent-encoding of literal dots in keys.
     ///
+    /// Literal dots inside individual key segments are encoded while structural
+    /// separator dots between nested segments remain `.`.
+    ///
     /// Enabling this option also enables [`Self::allow_dots`].
     pub fn with_encode_dot_in_keys(mut self, encode_dot_in_keys: bool) -> Self {
         self.encode_dot_in_keys = encode_dot_in_keys;
@@ -280,6 +293,11 @@ impl EncodeOptions {
     }
 
     /// Sets the built-in sort mode.
+    ///
+    /// Applies to object keys and non-comma array indices (compared as
+    /// stringified index keys such as `"0"`, `"1"`, `"10"`, `"2"`).
+    /// [`ListFormat::Comma`] preserves original array order (or whitelist
+    /// selector order when [`EncodeFilter::Whitelist`] is set).
     pub fn with_sort(mut self, sort: SortMode) -> Self {
         self.sort = sort;
         self

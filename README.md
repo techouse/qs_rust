@@ -146,7 +146,7 @@ assert_eq!(custom_delimiter.get("a"), Some(&Value::String("b".to_owned())));
 assert_eq!(custom_delimiter.get("c"), Some(&Value::String("d".to_owned())));
 ```
 
-By default, decoding depth is `5`, parameter limit is `1000`, lists are compacted, and duplicate keys are combined into arrays.
+By default, decoding depth is `5`, parameter limit is `1000`, lists are compacted, and duplicate keys are combined into arrays. Setting `with_depth(0)` keeps keys flat (including percent-encoded brackets such as `a%5Bb%5D=c` → `"a[b]": "c"`), except that one wrapping bracket pair around the whole key is still stripped (`[a]=b` → `"a": "b"`, `[[a]]=b` → `"[a]": "b"`, while `[abc=v` and `[a]b=foo` stay verbatim).
 
 ### Dots, Lists, Duplicates, and Scalar Values
 
@@ -243,11 +243,28 @@ assert_eq!(scalars.get("b"), Some(&Value::String("true".to_owned())));
 assert_eq!(scalars.get("c"), Some(&Value::String("null".to_owned())));
 ```
 
-A comma group assigned through `[]=` counts as one outer list element. With
-`throw_on_limit_exceeded` enabled, its inner item count must also fit
-`list_limit`; an oversized group fails before splitting or calling a custom
-value decoder. Non-throwing comma behavior is unchanged. `parameter_limit`
-counts query parameters, not the values inside a comma group.
+A comma group assigned through `[]=` (`a[]=b,c&a[]=d` → `[["b", "c"], "d"]`)
+counts as one outer list element, whereas unbracketed `a=b,c&a=d` flattens into
+`["b", "c", "d"]`. With `throw_on_limit_exceeded` enabled, each inner comma
+group must also fit `list_limit` (including incoming duplicates under
+`Duplicates::First`); an oversized group fails before splitting or calling a
+custom value decoder. Non-throwing comma behavior promotes over-limit lists to
+numeric-keyed objects. `parameter_limit` counts query parameters rather than
+elements inside a comma group, and `list_limit` is enforced per array (so
+worst-case total elements across independent arrays scale with
+`parameter_limit * list_limit`).
+
+#### Bracket Grammar & Parser-Differential Security Notes
+
+Like Node `qs`, `qs_rust` splits a raw parameter on the first `]=` (or `%5D=`)
+before falling back to `=`, and treats `[]` as an empty-bracket list assignment
+only when it immediately precedes the key/value `=` split point (not inside a
+value). Inputs containing literal or encoded `]=` inside a value (for example
+`a=b[c]=d`, `q=%5B1%5D=2`, or `role=guest%5D=admin`) therefore split at `]=`
+rather than the first `=`. If a reverse proxy, WAF, or upstream framework
+validates query parameters with a flat `=`-first parser (such as
+`URLSearchParams`), normalize or reject ambiguous keys at the trust boundary to
+prevent parser-differential smuggling.
 
 ### Charset Sentinels, Numeric Entities, and Strict Null Handling
 
@@ -493,7 +510,7 @@ assert_eq!(
 );
 ```
 
-### Nulls, Bytes, Charset Sentinels, and RFC 1738 Formatting
+### Nulls, Bytes, Charset Sentinels, and RFC 1738 / WHATWG Formatting
 
 ```rust
 use qs_rust::{decode, encode, Charset, DecodeOptions, EncodeOptions, Format, Value};
@@ -558,6 +575,12 @@ assert_eq!(encode(&rfc1738, &EncodeOptions::new()).unwrap(), "a=b%20c");
 assert_eq!(
     encode(&rfc1738, &EncodeOptions::new().with_format(Format::Rfc1738)).unwrap(),
     "a=b+c"
+);
+
+let whatwg = Value::Object([("a".to_owned(), Value::String("*~() ".to_owned()))].into());
+assert_eq!(
+    encode(&whatwg, &EncodeOptions::new().with_format(Format::Whatwg)).unwrap(),
+    "a=*%7E%28%29+"
 );
 
 let round_trip = decode("a&b=", &DecodeOptions::new().with_strict_null_handling(true)).unwrap();
@@ -710,7 +733,7 @@ cd tests/comparison/js
 pnpm install --frozen-lockfile
 ```
 
-The checked-in `pnpm-lock.yaml` pins `qs` to `6.16.0`.
+The checked-in `pnpm-lock.yaml` pins `qs` to `6.17.1`.
 
 Rust-specific behavior lives alongside that parity layer:
 
@@ -809,7 +832,7 @@ This repository now tracks the published `1.0.0` contract. The intended `1.x` co
 
 After `1.0.0`, changes should stay focused on bug fixes, test additions, documentation improvements, measurement-backed performance work, and additive features that keep the current `1.x` non-goals explicit.
 
-- Node `qs` `6.16.0` remains the semantic baseline for shared public query-string behavior.
+- Node `qs` `6.17.1` remains the semantic baseline for shared public query-string behavior.
 - C# remains the architectural reference for internal design decisions. Other sibling ports are informative, not normative.
 - The semantic core is shared across the dynamic API, the typed option/enums, the callback wrappers, and the optional `serde` bridge (`from_str` / `to_string`).
 - [docs/divergences.md](https://github.com/techouse/qs_rust/blob/main/docs/divergences.md) records the intentional `1.x` boundaries: host-object reflection, cycles, runtime bridge behavior, and other non-goals remain unsupported by design.

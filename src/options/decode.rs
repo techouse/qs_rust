@@ -74,6 +74,10 @@ impl DecodeOptions {
 
     /// Enables or disables dot notation during decode.
     ///
+    /// Only dots at bracket depth `0` are rewritten into path separators; literal
+    /// dots inside `[...]` segments stay intact and stray `]` characters clamp
+    /// bracket depth at `0`.
+    ///
     /// Setting this to `false` also clears
     /// [`Self::decode_dot_in_keys`].
     pub fn with_allow_dots(mut self, allow_dots: bool) -> Self {
@@ -134,12 +138,27 @@ impl DecodeOptions {
 
     /// Sets the list representation threshold used during decode.
     ///
-    /// The threshold applies to cumulative list growth across duplicate keys,
-    /// comma values, bracket notation, numeric indices, and mixed or nested
-    /// merges. Sparse indices count through the resulting list length,
-    /// including gaps. Comma groups assigned through `[]=` count as one outer
-    /// list element. In strict mode, each inner comma group must also fit the
-    /// threshold; oversized groups fail before splitting or value decoding.
+    /// The threshold applies per array to cumulative list growth across
+    /// duplicate keys, comma values, bracket notation, numeric indices,
+    /// 2-element colliding value pairs, and mixed or nested merges. Sparse
+    /// list-target merges count occupied elements rather than empty holes, and
+    /// `list_limit = 0` still allows plain scalar fields and explicitly allowed
+    /// empty list assignments (`a[]=` with [`Self::allow_empty_lists`]).
+    ///
+    /// Canonical numeric bracket/overflow indices are bounded to
+    /// `0..=9_007_199_254_740_991` (`2^53 - 1`); larger numeric-looking keys
+    /// stay ordinary string map keys.
+    ///
+    /// Comma groups assigned through `[]=` (`a[]=b,c&a[]=d` → `[["b", "c"], "d"]`)
+    /// count as one outer list element, unlike unbracketed `a=b,c&a=d`
+    /// (`["b", "c", "d"]`). In strict mode, each inner comma group must also fit
+    /// the threshold (including incoming groups under [`Duplicates::First`]);
+    /// oversized groups fail before splitting or value decoding.
+    ///
+    /// Because the limit applies per array rather than globally across the whole
+    /// query string, worst-case total decoded elements scale with
+    /// `parameter_limit * list_limit` when [`Self::throw_on_limit_exceeded`] is
+    /// enabled.
     pub fn with_list_limit(mut self, list_limit: usize) -> Self {
         self.list_limit = list_limit;
         self
@@ -195,6 +214,12 @@ impl DecodeOptions {
     }
 
     /// Sets the maximum structured depth considered during decode.
+    ///
+    /// Setting `depth` to `0` keeps keys flat (including percent-encoded
+    /// brackets such as `a%5Bb%5D=c` → `"a[b]"`: `"c"`), except that a single
+    /// wrapping bracket pair around the whole key is still stripped
+    /// (`[a]=b` → `"a"`: `"b"`, `[[a]]=b` → `"[a]"`: `"b"`, while `[abc=v` and
+    /// `[a]b=foo` stay verbatim).
     pub fn with_depth(mut self, depth: usize) -> Self {
         self.depth = depth;
         self
@@ -240,6 +265,12 @@ impl DecodeOptions {
     }
 
     /// Enables or disables interpretation of HTML numeric entities.
+    ///
+    /// Applies in [`Charset::Iso88591`] mode (including when selected via
+    /// [`Self::charset_sentinel`]), decoding BMP and astral code points
+    /// (`0x0000..=0x10FFFF`) per element while preserving comma-split arrays
+    /// and overflow maps. Out-of-range (`> 0x10FFFF`) and surrogate entities
+    /// remain literal.
     pub fn with_interpret_numeric_entities(mut self, interpret_numeric_entities: bool) -> Self {
         self.interpret_numeric_entities = interpret_numeric_entities;
         self
@@ -275,7 +306,9 @@ impl DecodeOptions {
     /// Enables or disables strict object/scalar merge handling.
     ///
     /// When enabled, object/scalar conflicts are wrapped in arrays to match
-    /// modern `qs`. Disabling this restores legacy `qs` behavior for scalar
+    /// modern `qs` (enforcing [`Self::list_limit`] on 2-element colliding pairs
+    /// and appending repeated conflicts on the same path without linear
+    /// re-wrapping). Disabling this restores legacy `qs` behavior for scalar
     /// string conflicts such as `a[b]=c&a=d`.
     pub fn with_strict_merge(mut self, strict_merge: bool) -> Self {
         self.strict_merge = strict_merge;

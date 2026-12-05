@@ -69,6 +69,9 @@ pub enum EncodeToken<'a> {
 }
 
 /// A custom key/value encoder used by [`super::EncodeOptions`].
+///
+/// The callback receives the [`EncodeToken`], the configured [`Charset`], and
+/// the selected [`Format`] (`Rfc3986`, `Rfc1738`, or `Whatwg`).
 #[derive(Clone)]
 pub struct EncodeTokenEncoder(Arc<EncodeTokenEncoderFn>);
 
