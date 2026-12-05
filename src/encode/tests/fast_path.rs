@@ -224,5 +224,54 @@ fn dot_encoding_matches_node_for_nested_object_paths() {
             .with_encode_dot_in_keys(true),
     )
     .unwrap();
-    assert_eq!(encoded, "a%252Eb.c%252Ed=x");
+    assert_eq!(encoded, "a.b.c%252Ed=x");
+
+    // U10 (98157dc): literal dots stay encoded per segment while structural separator dots remain `.`.
+    let deep_dotted = Value::Object(
+        [(
+            "a.b".to_owned(),
+            Value::Object(
+                [(
+                    "c.d".to_owned(),
+                    Value::Object([("e.f".to_owned(), Value::String("x".to_owned()))].into()),
+                )]
+                .into(),
+            ),
+        )]
+        .into(),
+    );
+    assert_eq!(
+        encode(
+            &deep_dotted,
+            &EncodeOptions::new()
+                .with_allow_dots(true)
+                .with_encode_dot_in_keys(true),
+        )
+        .unwrap(),
+        "a%252Eb.c%252Ed.e%252Ef=x"
+    );
+
+    let plain_nested = Value::Object(
+        [(
+            "a".to_owned(),
+            Value::Object(
+                [(
+                    "b".to_owned(),
+                    Value::Object([("c".to_owned(), Value::String("d".to_owned()))].into()),
+                )]
+                .into(),
+            ),
+        )]
+        .into(),
+    );
+    assert_eq!(
+        encode(
+            &plain_nested,
+            &EncodeOptions::new()
+                .with_allow_dots(true)
+                .with_encode_dot_in_keys(true),
+        )
+        .unwrap(),
+        "a.b.c=d"
+    );
 }

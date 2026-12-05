@@ -181,6 +181,28 @@ fn ordered_object_keys(object: &Object, options: &EncodeOptions) -> Vec<String> 
 }
 
 fn ordered_array_indices(items: &[Value], options: &EncodeOptions) -> Vec<usize> {
+    let mut indices = comma_array_indices(items, options);
+
+    if let Some(sorter) = options.sorter.as_ref() {
+        let mut keyed = indices
+            .into_iter()
+            .map(|index| (index, index.to_string()))
+            .collect::<Vec<_>>();
+        keyed.sort_by(|left, right| sorter.compare(&left.1, &right.1));
+        indices = keyed.into_iter().map(|(index, _)| index).collect();
+    } else if matches!(options.sort, SortMode::LexicographicAsc) {
+        let mut keyed = indices
+            .into_iter()
+            .map(|index| (index, index.to_string()))
+            .collect::<Vec<_>>();
+        keyed.sort_by(|left, right| left.1.cmp(&right.1));
+        indices = keyed.into_iter().map(|(index, _)| index).collect();
+    }
+
+    indices
+}
+
+fn comma_array_indices(items: &[Value], options: &EncodeOptions) -> Vec<usize> {
     match options.filter.as_ref() {
         Some(crate::options::EncodeFilter::Whitelist(whitelist)) => whitelist
             .iter()

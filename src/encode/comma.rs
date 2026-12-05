@@ -6,10 +6,11 @@ use crate::value::Value;
 
 use super::filter::{EncodeInput, apply_filter_result};
 use super::scalar::{
-    encode_string_or_raw, encoded_scalar_text, filter_prefix, finalize_key_only_fragment,
-    finalize_key_path, joined_text_value, plain_string_for_comma, scalar_is_null_like,
+    encode_string_or_raw, encoded_scalar_text, filter_prefix, finalize_empty_list_key,
+    finalize_key_only_fragment, finalize_key_path, joined_text_value, plain_string_for_comma,
+    scalar_is_null_like,
 };
-use super::{array_child_path, ordered_array_indices};
+use super::{array_child_path, comma_array_indices};
 
 pub(super) fn encode_comma_array(
     items: &[Value],
@@ -32,8 +33,7 @@ pub(super) fn encode_comma_array(
     if elements.is_empty() {
         if items.is_empty() {
             if options.allow_empty_lists {
-                let key_path = path.append_empty_list_suffix();
-                return vec![finalize_key_path(key_path.materialize(), options)];
+                return vec![finalize_empty_list_key(path.materialize(), options)];
             }
             return Vec::new();
         }
@@ -70,12 +70,11 @@ pub(super) fn encode_comma_array_controlled(
     path: &KeyPathNode,
     options: &EncodeOptions,
 ) -> Vec<String> {
-    let indices = ordered_array_indices(items, options);
+    let indices = comma_array_indices(items, options);
 
     if items.is_empty() {
         if options.allow_empty_lists {
-            let key_path = path.append_empty_list_suffix();
-            return vec![finalize_key_path(key_path.materialize(), options)];
+            return vec![finalize_empty_list_key(path.materialize(), options)];
         }
         return Vec::new();
     }
