@@ -1156,6 +1156,12 @@ fn qs_6_17_1_cases() -> Vec<DecodeParityCase> {
                 .with_duplicates(Duplicates::First)
                 .with_list_limit(0),
         ),
+        node_parse_case(
+            "top-level numeric bracket overflow preserves subsequent flat keys",
+            "list limits",
+            "[21]=a&b=x&22=y",
+            DecodeOptions::new(),
+        ),
     ]
 }
 

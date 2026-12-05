@@ -813,3 +813,25 @@ fn v6_17_1_u6_u7_u12_u17_u18_u20_u21_u24_regressions() {
     assert_eq!(entities.get("d"), Some(&s("A")));
     assert_eq!(entities.get("e"), Some(&s("\0")));
 }
+
+#[test]
+fn top_level_numeric_overflow_retains_subsequent_flat_fields_in_decode_and_decode_pairs() {
+    let opts = DecodeOptions::new();
+    let decoded = decode("[21]=a&b=x&22=y", &opts).unwrap();
+    assert_eq!(decoded.get("21"), Some(&s("a")));
+    assert_eq!(decoded.get("b"), Some(&s("x")));
+    assert_eq!(decoded.get("22"), Some(&s("y")));
+
+    let pairs = decode_pairs(
+        vec![
+            ("[21]".to_owned(), s("a")),
+            ("b".to_owned(), s("x")),
+            ("22".to_owned(), s("y")),
+        ],
+        &opts,
+    )
+    .unwrap();
+    assert_eq!(pairs.get("21"), Some(&s("a")));
+    assert_eq!(pairs.get("b"), Some(&s("x")));
+    assert_eq!(pairs.get("22"), Some(&s("y")));
+}

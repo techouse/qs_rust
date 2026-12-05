@@ -887,6 +887,63 @@ fn u13_allow_empty_lists_encodes_and_formats_prefix_across_all_paths() {
     }
 }
 
+#[test]
+fn u13_empty_list_key_skips_encoder_callback_when_encode_false_or_values_only_and_keeps_raw_scalars_unmodified()
+ {
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let capture = Arc::clone(&calls);
+    let callback = EncodeTokenEncoder::new(move |token, _, _| {
+        capture.lock().unwrap().push(describe_token(token));
+        "rewritten%20key".to_owned()
+    });
+    let empty_list = Value::Object([("raw%20key".to_owned(), Value::Array(vec![]))].into());
+
+    // U13: encode=false formats the original prefix without invoking the key callback.
+    let encoded_raw = encode(
+        &empty_list,
+        &EncodeOptions::new()
+            .with_allow_empty_lists(true)
+            .with_format(Format::Rfc1738)
+            .with_encode(false)
+            .with_encoder(Some(callback.clone())),
+    )
+    .unwrap();
+    assert_eq!(encoded_raw, "raw+key[]");
+    assert!(calls.lock().unwrap().is_empty());
+
+    // U13: encode_values_only=true likewise formats the original prefix without calling the callback.
+    let encoded_values_only = encode(
+        &empty_list,
+        &EncodeOptions::new()
+            .with_allow_empty_lists(true)
+            .with_format(Format::Rfc1738)
+            .with_encode_values_only(true)
+            .with_encoder(Some(callback)),
+    )
+    .unwrap();
+    assert_eq!(encoded_values_only, "raw+key[]");
+    assert!(calls.lock().unwrap().is_empty());
+
+    // Ordinary raw scalar paths preserve Rust baseline behavior without rewriting %20 outside U13.
+    let raw_scalar = encode(
+        &Value::Object([("a".to_owned(), Value::String("x%20y".to_owned()))].into()),
+        &EncodeOptions::new()
+            .with_format(Format::Rfc1738)
+            .with_encode(false),
+    )
+    .unwrap();
+    assert_eq!(raw_scalar, "a=x%20y");
+
+    let values_only_key = encode(
+        &Value::Object([("a%20b".to_owned(), Value::String("x".to_owned()))].into()),
+        &EncodeOptions::new()
+            .with_format(Format::Rfc1738)
+            .with_encode_values_only(true),
+    )
+    .unwrap();
+    assert_eq!(values_only_key, "a%20b=x");
+}
+
 fn describe_token(token: EncodeToken<'_>) -> String {
     match token {
         EncodeToken::Key(key) => format!("key:{key}"),

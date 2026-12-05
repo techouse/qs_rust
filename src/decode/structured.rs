@@ -24,16 +24,15 @@ pub(super) fn decode_from_pairs_map(
 
     for (key, parsed_value) in temp_values.into_parsed_map() {
         let value = parsed_value.into_node();
-        if !structured_scan.contains_structured_key(&key)
+        if let Node::Object(entries) = &mut root
+            && !structured_scan.contains_structured_key(&key)
             && !structured_scan.contains_structured_root(&key)
         {
-            if let Node::Object(entries) = &mut root {
-                if let Some((_, _, existing)) = entries.get_full_mut(&key) {
-                    let current = std::mem::replace(existing, Node::Undefined);
-                    *existing = merge(current, value, options)?;
-                } else {
-                    entries.insert(key, value);
-                }
+            if let Some((_, _, existing)) = entries.get_full_mut(&key) {
+                let current = std::mem::replace(existing, Node::Undefined);
+                *existing = merge(current, value, options)?;
+            } else {
+                entries.insert(key, value);
             }
             continue;
         }
