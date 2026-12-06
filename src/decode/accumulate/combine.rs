@@ -35,6 +35,9 @@ pub(in crate::decode) fn combine_with_limit(
         list_limit_overflow(total_len, options)?;
 
         for item in next_items {
+            if item.is_undefined() {
+                continue;
+            }
             let (next_idx, next_str) = next_free_index(&entries, max_index, options)?;
             entries.insert(next_str, item);
             max_index = next_idx;
@@ -56,9 +59,7 @@ pub(in crate::decode) fn combine_with_limit(
 
 fn flatten_for_combine(node: Node, output: &mut Vec<Node>) {
     match node {
-        Node::Array(items) | Node::ConflictArray(items) => {
-            output.extend(items.into_iter().filter(|item| !item.is_undefined()))
-        }
+        Node::Array(items) | Node::ConflictArray(items) => output.extend(items),
         other => output.push(other),
     }
 }
