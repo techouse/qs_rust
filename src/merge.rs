@@ -225,9 +225,7 @@ pub(crate) fn merge(
                                 let mut merged =
                                     Vec::with_capacity(1usize.saturating_add(source_items.len()));
                                 merged.push(other);
-                                merged.extend(
-                                    source_items.into_iter().filter(|item| !item.is_undefined()),
-                                );
+                                merged.extend(source_items);
                                 let result = finalize_list(merged, options)?;
                                 finish_frame(&mut stack, &mut last_result, result);
                                 continue;

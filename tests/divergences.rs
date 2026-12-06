@@ -243,22 +243,25 @@ fn d9_indices_at_or_above_two_to_the_53_stay_plain_string_keys() {
 }
 
 #[test]
-fn f02_scalar_first_merge_keeps_preexisting_rust_hole_compaction_behavior() {
-    // In Node qs v6.17.1, `a=s&a[1]=x` at strict arrayLimit=2 throws because `[s].concat([<empty>, x])`
-    // has length 3; Rust's pre-existing scalar-first merge filters sparse holes before limit checks.
-    let decoded = decode(
+fn scalar_first_sparse_merge_preserves_holes_for_v6_17_1_parity() {
+    // Matches Node qs v6.17.1: `[s].concat([<empty>, x])` has length 3, so list_limit=2
+    // throws when strict and overflows to {"0": "s", "2": "x"} when non-strict.
+    let strict_err = decode(
         "a=s&a[1]=x",
         &DecodeOptions::new()
             .with_list_limit(2)
             .with_throw_on_limit_exceeded(true),
     )
-    .unwrap();
+    .unwrap_err();
+    assert!(strict_err.is_list_limit_exceeded());
+
+    let soft = decode("a=s&a[1]=x", &DecodeOptions::new().with_list_limit(2)).unwrap();
     assert_eq!(
-        decoded.get("a"),
-        Some(&Value::Array(vec![
-            Value::String("s".to_owned()),
-            Value::String("x".to_owned()),
-        ]))
+        soft.get("a"),
+        Some(&Value::Object(IndexMap::from([
+            ("0".to_owned(), Value::String("s".to_owned())),
+            ("2".to_owned(), Value::String("x".to_owned())),
+        ])))
     );
 }
 

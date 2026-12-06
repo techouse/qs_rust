@@ -424,7 +424,7 @@ fn merge_overflow_targets_ignore_undefined_sources() {
 }
 
 #[test]
-fn merge_scalar_targets_prepend_non_undefined_array_items() {
+fn merge_scalar_targets_preserve_sparse_array_holes_for_limit_and_index_parity() {
     let merged = merge(
         scalar("root"),
         Node::Array(vec![Node::Undefined, scalar("leaf")]),
@@ -432,7 +432,10 @@ fn merge_scalar_targets_prepend_non_undefined_array_items() {
     )
     .unwrap();
 
-    assert_eq!(merged, Node::Array(vec![scalar("root"), scalar("leaf")]));
+    assert_eq!(
+        merged,
+        Node::Array(vec![scalar("root"), Node::Undefined, scalar("leaf")])
+    );
 }
 
 #[test]

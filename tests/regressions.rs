@@ -835,3 +835,52 @@ fn top_level_numeric_overflow_retains_subsequent_flat_fields_in_decode_and_decod
     assert_eq!(pairs.get("b"), Some(&s("x")));
     assert_eq!(pairs.get("22"), Some(&s("y")));
 }
+
+#[test]
+fn sparse_combine_and_scalar_first_sparse_merges_match_node_v6_17_1() {
+    // Stage 7 Finding 1: scalar-first sparse merge enforces strict limit and empty-bracket
+    // sparse child preserves slot "1" without collapsing into slot "0".
+    let strict_err = decode(
+        "a[q][1]=v&a[0]=x&a[0][1]=z&a[][1]=",
+        &DecodeOptions::new()
+            .with_list_limit(2)
+            .with_throw_on_limit_exceeded(true),
+    )
+    .unwrap_err();
+    assert!(strict_err.is_list_limit_exceeded());
+
+    let soft = decode(
+        "a[q][1]=v&a[0]=x&a[0][1]=z&a[][1]=",
+        &DecodeOptions::new().with_list_limit(2),
+    )
+    .unwrap();
+    assert_eq!(
+        soft.get("a"),
+        Some(&obj(vec![
+            ("q", Value::Array(vec![s("v")])),
+            ("0", obj(vec![("0", s("x")), ("2", s("z"))])),
+            ("1", s("")),
+        ]))
+    );
+
+    // Stage 7 Finding 2: a[][1]=w preserves slot 1 through [] combine so a[1]=z appends after x.
+    assert_eq!(
+        decode("a[][1]=w&a[2]=x&a[1]=z", &DecodeOptions::new())
+            .unwrap()
+            .get("a"),
+        Some(&Value::Array(vec![s("w"), s("x"), s("z")]))
+    );
+
+    // Stage 7 Finding 3: scalar-first sparse comma merge preserves slot 2 before [a]=q,x,y.
+    let comma_opts = DecodeOptions::new().with_comma(true).with_list_limit(2);
+    let comma = decode("a=&a[1][1]=q,x,y&[a]=q,x,y", &comma_opts).unwrap();
+    let inner_ov = obj(vec![("0", s("q")), ("1", s("x")), ("2", s("y"))]);
+    assert_eq!(
+        comma.get("a"),
+        Some(&obj(vec![
+            ("0", Value::Array(vec![s(""), s("q")])),
+            ("1", s("x")),
+            ("2", Value::Array(vec![inner_ov, s("y")])),
+        ]))
+    );
+}
