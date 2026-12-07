@@ -45,4 +45,4 @@
   - no public `Undefined`
   - no arbitrary host-object reflection
   - no cyclic public value graphs
-- `decode_pairs` remains a structured-input helper and intentionally bypasses raw query-string callback behavior such as delimiter tokenization, charset sentinel detection, and numeric-entity interpretation.
+- `decode_pairs` remains a structured-input helper and intentionally bypasses raw query-string behaviors such as delimiter tokenization, charset sentinel detection, numeric-entity interpretation, comma splitting, and numeric-root `[]` list-length checks.

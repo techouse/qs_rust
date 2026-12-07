@@ -12,7 +12,7 @@
 ### Migration Guide (`1.x` → `2.0.0`)
 
 - **Exhaustive `match` expressions on `Format`, `ListFormat`, `Duplicates`, `SortMode`, and `TemporalValue`:** Add a catch-all arm (`_ => ...`), and handle `Format::Whatwg` wherever formats are dispatched.
-- **Irrefutable single-variant `TemporalValue` destructuring:** Because `TemporalValue` is now `#[non_exhaustive]`, `let TemporalValue::DateTime(dt) = value;` fails with `E0005`; switch to `value.as_datetime()` or a `match` with a wildcard arm.
+- **Irrefutable single-variant `TemporalValue` destructuring:** Because `TemporalValue` is now `#[non_exhaustive]`, `let TemporalValue::DateTime(dt) = value;` fails with `E0005`; switch to `let Some(dt) = value.as_datetime() else { ... };` (since `as_datetime()` returns `Option<&DateTimeValue>`) or a `match` with a wildcard arm.
 
 ## 1.0.5
 
