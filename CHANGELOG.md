@@ -1,3 +1,19 @@
+## 2.0.0
+
+* [BREAKING] add `Format::Whatwg` and mark five extensible public enums `#[non_exhaustive]`: `Format`, `ListFormat`, `Duplicates`, `SortMode`, and `TemporalValue` (alongside the already `#[non_exhaustive]` `DecodeError`, `EncodeError`, and `TemporalValueError`); keep `Charset`, `DecodeKind`, `Delimiter`, `WhitelistSelector`, `EncodeFilter`, `FilterResult`, `EncodeToken`, and `Value` intentionally exhaustive
+* [FEAT] add `Format::Whatwg` for WHATWG `application/x-www-form-urlencoded` (`URLSearchParams`-compatible UTF-8 percent-encoding: spaces as `+`, `A-Za-z0-9-._*` unencoded, and `~`, `(`, `)` percent-encoded; Latin-1 follows `qs_rust`'s byte-encoding convention)
+* [FIX] align decode and encode behavior with Node `qs` `6.17.1`, including `strict_merge` conflict tracking across repeated object/scalar collisions, 2-element colliding-pair `list_limit` enforcement, falsy primitive merge-source skipping, sparse `Undefined` hole preservation in scalar-first merges and empty-bracket combines, `depth = 0` single-wrapping-bracket stripping, `allow_dots` depth-0 dot normalization and stray `]` clamping, case-insensitive `%2e`/`%2E` handling in `decode_dot_in_keys`, and preservation of flat keys after root overflow
+* [FIX] cap canonical numeric bracket, overflow, and conflict indices at `9_007_199_254_740_991` (`2^53 - 1`) with checked `u64` arithmetic, lazy generated-index provenance, and occupied-key skipping across consecutive appends and scalar-first shifts (Decision D9)
+* [FIX] decode astral numeric entities (`0x10000..=0x10FFFF`) with bounded ASCII decimal parsing while keeping out-of-range (`> 0x10FFFF`) and surrogate entities literal (Decision D4)
+* [FIX] align `qs` `6.17.1` encoding details for `Format::Rfc1738` / `Format::Whatwg`, empty-list key formatting, comma-list null compaction, and Latin-1 percent-encoding
+* [CHORE] pin Node `qs` comparison fixture to `6.17.1`, add `compile_fail` doctests for all five newly `#[non_exhaustive]` enums verified on stable and MSRV `1.88`, and expand parity, WPT, D9 boundary, and regression suites
+* [DOCS] document `qs` `6.17.1` parity, canonical D9 index rules, `#[non_exhaustive]` enum policy, soft comma-overflow scoping, `Format::Whatwg` UTF-8 vs Latin-1 rules, and bracket-grammar parser-differential guidance
+
+### Migration Guide (`1.x` → `2.0.0`)
+
+- **Exhaustive `match` expressions on `Format`, `ListFormat`, `Duplicates`, `SortMode`, and `TemporalValue`:** Add a catch-all arm (`_ => ...`), and handle `Format::Whatwg` wherever formats are dispatched.
+- **Irrefutable single-variant `TemporalValue` destructuring:** Because `TemporalValue` is now `#[non_exhaustive]`, `let TemporalValue::DateTime(dt) = value;` fails with `E0005`; switch to `value.as_datetime()` or a `match` with a wildcard arm.
+
 ## 1.0.5
 
 * [FIX] enforce strict `list_limit` checks on each `[]=` comma group before splitting or invoking custom value decoders, closing the bracket-key bypass while preserving non-throwing behavior
