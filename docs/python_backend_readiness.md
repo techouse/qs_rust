@@ -10,7 +10,7 @@ the authority for Python-facing behavior.
 ## Backend Contract
 
 - `qs.py` remains the source of truth for Python-visible semantics.
-- The future native backend should target the current `1.0.0` Rust public
+- The future native backend should target the current `2.0.0` Rust public
   surface: `Value`, `TemporalValue`, encode/decode options, callback contracts,
   and the typed serde/value bridge where relevant to Python conversion layers.
 - The Rust backend is optional. Pure Python remains the canonical fallback.
