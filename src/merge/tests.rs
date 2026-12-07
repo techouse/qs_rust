@@ -1078,3 +1078,73 @@ fn merge_skips_falsy_primitive_sources_while_preserving_empty_containers() {
         Node::Array(vec![target, Node::scalar(Value::Bytes(Vec::new()))])
     );
 }
+
+#[test]
+fn d9_consecutive_scalar_first_shifts_preserve_provenance_across_occupied_keys() {
+    let opts = DecodeOptions::new();
+    let base = Node::OverflowObject {
+        entries: [
+            ("9007199254740991".to_owned(), scalar("x")),
+            ("9007199254740992".to_owned(), scalar("e1")),
+            ("9007199254740993".to_owned(), scalar("e2")),
+        ]
+        .into(),
+        max_index: 9_007_199_254_740_991,
+        generated_indices: None,
+    };
+
+    let appended1 = merge(base, scalar("y"), &opts).unwrap();
+    let appended2 = merge(appended1, scalar("z"), &opts).unwrap();
+    let shift1 = merge(scalar("s1"), appended2, &opts).unwrap();
+    assert_eq!(
+        shift1,
+        Node::OverflowObject {
+            entries: [
+                ("0".to_owned(), scalar("s1")),
+                ("9007199254740994".to_owned(), scalar("x")),
+                ("9007199254740992".to_owned(), scalar("e1")),
+                ("9007199254740993".to_owned(), scalar("e2")),
+                ("9007199254740995".to_owned(), scalar("y")),
+                ("9007199254740996".to_owned(), scalar("z")),
+            ]
+            .into(),
+            max_index: 9_007_199_254_740_996,
+            generated_indices: Some(
+                [
+                    9_007_199_254_740_994,
+                    9_007_199_254_740_995,
+                    9_007_199_254_740_996,
+                ]
+                .into_iter()
+                .collect(),
+            ),
+        }
+    );
+
+    let shift2 = merge(scalar("s2"), shift1, &opts).unwrap();
+    assert_eq!(
+        shift2,
+        Node::OverflowObject {
+            entries: [
+                ("0".to_owned(), scalar("s2")),
+                ("1".to_owned(), scalar("s1")),
+                ("9007199254740995".to_owned(), scalar("x")),
+                ("9007199254740992".to_owned(), scalar("e1")),
+                ("9007199254740993".to_owned(), scalar("e2")),
+                ("9007199254740996".to_owned(), scalar("y")),
+                ("9007199254740997".to_owned(), scalar("z")),
+            ]
+            .into(),
+            max_index: 9_007_199_254_740_997,
+            generated_indices: Some(
+                [
+                    9_007_199_254_740_995,
+                    9_007_199_254_740_996,
+                    9_007_199_254_740_997,
+                ]
+                .into_iter()
+                .collect(),
+            ),
+        }
+    );
+}

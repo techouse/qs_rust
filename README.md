@@ -253,10 +253,12 @@ comma lists assigned to non-`[]=` keys (both flat `a=u,v,w` and nested
 `a[b]=u,v,w`) promote to numeric-keyed objects, while bracket-assigned comma
 groups (`a[]=u,v,w` or `a[b][]=u,v,w`) retain their inner array even above
 `list_limit` (`{"a": [["u", "v", "w"]]}`). (`decode_pairs` bypasses raw
-query-string tokenization and comma splitting.) `parameter_limit` counts query
-parameters rather than elements inside a comma group, and `list_limit` is
-enforced per array (so worst-case total elements across independent arrays
-scale with `parameter_limit * list_limit`).
+query-string tokenization, comma splitting, and numeric-root `[]` list-length
+checks.) `parameter_limit` counts query parameters rather than elements inside a
+comma group, and `list_limit` is enforced per array (so under strict enforcement
+with `throw_on_limit_exceeded = true`, total array elements across independent
+arrays scale with `parameter_limit * list_limit`; in soft mode, oversized
+bracket-assigned comma groups and overflow objects retain all elements).
 
 Canonical numeric bracket, overflow, and conflict indices are strictly
 non-negative ASCII decimal integers in `0..=9_007_199_254_740_991` (`2^53 - 1`),
@@ -599,7 +601,12 @@ assert_eq!(round_trip.get("a"), Some(&Value::Null));
 assert_eq!(round_trip.get("b"), Some(&Value::String(String::new())));
 ```
 
-Under `Charset::Utf8`, `Format::Whatwg` matches WHATWG `URLSearchParams` byte-for-byte. Under `Charset::Iso88591`, `Format::Whatwg` follows the crate's Latin-1 byte-encoding and single code-point numeric-entity convention (matching `Format::Rfc3986` and `Format::Rfc1738`; see [docs/divergences.md](https://github.com/techouse/qs_rust/blob/main/docs/divergences.md)).
+Under `Charset::Utf8`, `Format::Whatwg` matches WHATWG `URLSearchParams`
+byte-for-byte when percent-encoding equivalent flat string pairs (while nested
+objects and arrays continue to use `qs` bracket/index syntax). Under
+`Charset::Iso88591`, `Format::Whatwg` follows the crate's Latin-1 byte-encoding
+and single code-point numeric-entity convention (matching `Format::Rfc3986` and
+`Format::Rfc1738`; see [docs/divergences.md](https://github.com/techouse/qs_rust/blob/main/docs/divergences.md)).
 
 ## Customization
 
