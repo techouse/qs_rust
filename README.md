@@ -248,13 +248,22 @@ counts as one outer list element, whereas unbracketed `a=b,c&a=d` flattens into
 `["b", "c", "d"]`. With `throw_on_limit_exceeded` enabled, each inner comma
 group must also fit `list_limit` (including incoming duplicates under
 `Duplicates::First`); an oversized group fails before splitting or calling a
-custom value decoder. When `throw_on_limit_exceeded` is `false`, over-limit flat
-comma lists promote to numeric-keyed objects while a bracket-assigned comma
-group (`a[]=u,v,w`) retains its inner array even above `list_limit`
-(`{"a": [["u", "v", "w"]]}`). `parameter_limit` counts query parameters rather than
-elements inside a comma group, and `list_limit` is enforced per array (so
-worst-case total elements across independent arrays scale with
-`parameter_limit * list_limit`).
+custom value decoder. When `throw_on_limit_exceeded` is `false`, over-limit
+comma lists assigned to non-`[]=` keys (both flat `a=u,v,w` and nested
+`a[b]=u,v,w`) promote to numeric-keyed objects, while bracket-assigned comma
+groups (`a[]=u,v,w` or `a[b][]=u,v,w`) retain their inner array even above
+`list_limit` (`{"a": [["u", "v", "w"]]}`). (`decode_pairs` bypasses raw
+query-string tokenization and comma splitting.) `parameter_limit` counts query
+parameters rather than elements inside a comma group, and `list_limit` is
+enforced per array (so worst-case total elements across independent arrays
+scale with `parameter_limit * list_limit`).
+
+Canonical numeric bracket, overflow, and conflict indices are strictly
+non-negative ASCII decimal integers in `0..=9_007_199_254_740_991` (`2^53 - 1`),
+matching the lossless IEEE-754 integer domain across all sibling ports. Larger
+numeric-looking keys remain ordinary object string keys instead of reproducing
+JavaScript precision-loss overwrites at `2^53` (see
+[docs/divergences.md](https://github.com/techouse/qs_rust/blob/main/docs/divergences.md)).
 
 #### Bracket Grammar & Parser-Differential Security Notes
 
@@ -590,6 +599,8 @@ assert_eq!(round_trip.get("a"), Some(&Value::Null));
 assert_eq!(round_trip.get("b"), Some(&Value::String(String::new())));
 ```
 
+Under `Charset::Utf8`, `Format::Whatwg` matches WHATWG `URLSearchParams` byte-for-byte. Under `Charset::Iso88591`, `Format::Whatwg` follows the crate's Latin-1 byte-encoding and single code-point numeric-entity convention (matching `Format::Rfc3986` and `Format::Rfc1738`; see [docs/divergences.md](https://github.com/techouse/qs_rust/blob/main/docs/divergences.md)).
+
 ## Customization
 
 The sibling ports expose callback-heavy surfaces. In Rust those are available through explicit, typed hooks.
@@ -719,7 +730,7 @@ divergences such as stringly scalar decode and duplicate-key handling, and
 `serde_qs`-only extras that are out of scope for this bridge, see
 [docs/serde_comparison.md](https://github.com/techouse/qs_rust/blob/main/docs/serde_comparison.md).
 
-`DecodeError` and `EncodeError` are `#[non_exhaustive]`. Match them with a catch-all arm and prefer the stable inspector helpers (`is_*`, `*_limit()`) when you need durable error introspection.
+`Format`, `ListFormat`, `Duplicates`, `SortMode`, `TemporalValue`, `DecodeError`, `EncodeError`, and `TemporalValueError` are `#[non_exhaustive]`. Match them with a catch-all arm (`_ => ...`) and prefer the stable error inspector helpers (`is_*`, `*_limit()`) when you need durable error introspection. The remaining public enums (`Charset`, `DecodeKind`, `Delimiter`, `WhitelistSelector`, `EncodeFilter`, `FilterResult`, `EncodeToken`, and `Value`) are intentionally exhaustive; see [docs/divergences.md](https://github.com/techouse/qs_rust/blob/main/docs/divergences.md) for the enum-stability policy.
 
 ## Testing and Parity
 

@@ -34,6 +34,7 @@ fn chrono_feature_public_adapter_smoke_works() {
         EncodeOptions::new().with_temporal_serializer(Some(TemporalSerializer::new(|value| {
             match value {
                 TemporalValue::DateTime(date) => Some(format!("wrapped:{}", date.year())),
+                _ => unreachable!("unexpected TemporalValue variant"),
             }
         })));
 
@@ -58,6 +59,7 @@ fn time_feature_public_adapter_smoke_works() {
         EncodeOptions::new().with_temporal_serializer(Some(TemporalSerializer::new(|value| {
             match value {
                 TemporalValue::DateTime(date) => Some(format!("wrapped:{}", date.year())),
+                _ => unreachable!("unexpected TemporalValue variant"),
             }
         })));
 

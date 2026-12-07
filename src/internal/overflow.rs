@@ -1,4 +1,30 @@
 //! Helpers for transitioning between dense arrays and overflow objects.
+//!
+//! # Canonical Numeric Index Domain (Decision D9)
+//!
+//! Canonical bracket, overflow, and conflict indices are strictly non-negative
+//! ASCII decimal integers without leading zeros in
+//! `0..=MAX_SAFE_ARRAY_INDEX` (`0..=2^53 - 1`, i.e., `9_007_199_254_740_991`).
+//!
+//! - **Why `2^53 - 1`?** JavaScript `Number` loses unit precision at `2^53`
+//!   (`9007199254740992 + 1 === 9007199254740992`), which causes upstream Node
+//!   `qs` to silently overwrite index `2^53` on overflow append/shift. Capping
+//!   canonical parsing at `2^53 - 1` aligns all sibling ports (`qs_rust`,
+//!   `qs-kotlin`, `qs.dart`, `qs.py`) on the exact lossless IEEE-754 integer
+//!   domain while keeping numeric-looking keys `>= 2^53` as ordinary string
+//!   object keys.
+//! - **Bounded parsing:** [`parse_canonical_index`] validates ASCII digits and
+//!   length `<= 16` before parsing `u64`, and [`parse_bounded_canonical_u64`]
+//!   bounds digit length to the active overflow `max_index` width so oversized
+//!   explicit string keys never trigger unbounded integer conversions.
+//! - **Generated-index provenance & monotonic shifting:** Overflow appends and
+//!   scalar-first shifts use checked `u64` arithmetic. Whenever an append or
+//!   shift generates a synthetic index `> MAX_SAFE_ARRAY_INDEX`, its value is
+//!   tracked lazily in `generated_indices` (pruned if overwritten or removed)
+//!   so subsequent shifts move generated slots monotonically while leaving
+//!   explicit non-canonical string keys untouched. Both [`next_free_index`] and
+//!   [`shift_overflow_entries`] skip any occupied explicit string key so
+//!   collisions never overwrite user data.
 
 use std::collections::HashSet;
 

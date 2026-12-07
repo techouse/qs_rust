@@ -6,6 +6,32 @@ use std::str::FromStr;
 use thiserror::Error;
 
 /// A temporal leaf stored inside [`crate::Value::Temporal`].
+///
+/// This enum is marked `#[non_exhaustive]` so additional temporal kinds (for
+/// example calendar dates or instants) can be added in minor releases alongside
+/// [`TemporalValueError`].
+///
+/// ```
+/// use qs_rust::TemporalValue;
+///
+/// let temporal = TemporalValue::parse_iso8601("2026-04-01T12:30:00Z").unwrap();
+/// let kind = match temporal {
+///     TemporalValue::DateTime(_) => "datetime",
+///     _ => "other",
+/// };
+/// assert_eq!(kind, "datetime");
+/// ```
+///
+/// ```compile_fail,E0004
+/// use qs_rust::TemporalValue;
+///
+/// fn describe(value: &TemporalValue) -> &'static str {
+///     match value {
+///         TemporalValue::DateTime(_) => "datetime",
+///     }
+/// }
+/// ```
+#[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TemporalValue {

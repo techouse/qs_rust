@@ -58,6 +58,8 @@ impl fmt::Debug for DecodeDecoder {
 }
 
 /// A key or value token presented to [`EncodeTokenEncoder`].
+///
+/// This enum is intentionally exhaustive to keep custom encoder callbacks ergonomic.
 #[derive(Clone, Copy, Debug)]
 pub enum EncodeToken<'a> {
     /// A materialized key path before final formatter percent-encoding.
@@ -97,6 +99,8 @@ impl fmt::Debug for EncodeTokenEncoder {
 }
 
 /// The outcome of a function-based encode filter.
+///
+/// This enum is intentionally exhaustive over keep, omit, and replace outcomes.
 #[derive(Clone, Debug, PartialEq)]
 pub enum FilterResult {
     /// Keep the value unchanged.
@@ -133,6 +137,8 @@ impl fmt::Debug for FunctionFilter {
 }
 
 /// The public filtering modes supported by the encoder.
+///
+/// This enum is intentionally exhaustive over whitelist and function filtering.
 #[derive(Clone, Debug)]
 pub enum EncodeFilter {
     /// Only encode the listed object keys or array indices.

@@ -13,7 +13,8 @@ pub type Object = IndexMap<String, Value>;
 /// [`Value`] is the shared input/output representation for [`crate::encode()`]
 /// and [`crate::decode()`]. It intentionally stays close to the data model used
 /// by the sibling ports: scalars, temporal leaves, byte strings, arrays, and
-/// ordered objects.
+/// ordered objects. This enum is intentionally exhaustive so consumers can
+/// pattern-match the core AST directly.
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, PartialEq)]
 pub enum Value {

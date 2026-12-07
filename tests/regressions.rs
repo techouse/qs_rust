@@ -605,6 +605,40 @@ fn d9_complete_boundary_acceptance_matrix() {
             ("9007199254740992", Value::Array(vec![s("x"), s("kept")])),
         ]))
     );
+
+    // Consecutive appends and occupied-key collision skipping above 2^53 - 1
+    let multi_skip = decode(
+        "a[9007199254740991]=x&a[9007199254740992]=e1&a[9007199254740993]=e2&a=y&[a]=z",
+        &opts,
+    )
+    .unwrap();
+    assert_eq!(
+        multi_skip.get("a"),
+        Some(&obj(vec![
+            ("9007199254740991", s("x")),
+            ("9007199254740992", s("e1")),
+            ("9007199254740993", s("e2")),
+            ("9007199254740994", s("y")),
+            ("9007199254740995", s("z")),
+        ]))
+    );
+
+    // Soft nested non-[]= comma overflow vs []= inner array retention
+    let soft_comma = DecodeOptions::new().with_comma(true).with_list_limit(2);
+    assert_eq!(
+        decode("a[b]=u,v,w", &soft_comma).unwrap().get("a"),
+        Some(&obj(vec![(
+            "b",
+            obj(vec![("0", s("u")), ("1", s("v")), ("2", s("w"))])
+        )]))
+    );
+    assert_eq!(
+        decode("a[b][]=u,v,w", &soft_comma).unwrap().get("a"),
+        Some(&obj(vec![(
+            "b",
+            Value::Array(vec![Value::Array(vec![s("u"), s("v"), s("w")])])
+        )]))
+    );
 }
 
 #[test]
