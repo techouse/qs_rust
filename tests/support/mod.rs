@@ -362,6 +362,7 @@ fn duplicates_name(duplicates: Duplicates) -> &'static str {
         Duplicates::Combine => "combine",
         Duplicates::First => "first",
         Duplicates::Last => "last",
+        _ => unreachable!("unexpected Duplicates variant"),
     }
 }
 
@@ -371,6 +372,7 @@ fn list_format_name(list_format: ListFormat) -> &'static str {
         ListFormat::Brackets => "brackets",
         ListFormat::Repeat => "repeat",
         ListFormat::Comma => "comma",
+        _ => unreachable!("unexpected ListFormat variant"),
     }
 }
 
@@ -379,6 +381,7 @@ fn format_name(format: Format) -> &'static str {
         Format::Rfc3986 => "RFC3986",
         Format::Rfc1738 => "RFC1738",
         Format::Whatwg => "WHATWG",
+        _ => unreachable!("unexpected Format variant"),
     }
 }
 
@@ -386,6 +389,7 @@ fn sort_mode_name(sort: SortMode) -> Option<&'static str> {
     match sort {
         SortMode::Preserve => None,
         SortMode::LexicographicAsc => Some("lexicographicAsc"),
+        _ => unreachable!("unexpected SortMode variant"),
     }
 }
 

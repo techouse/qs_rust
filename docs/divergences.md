@@ -33,7 +33,9 @@
 
 - Node `qs` `6.17.1` is the semantic baseline for shared public behavior, while the C# port remains the architectural reference for internal design choices. Other sibling ports are informative only.
 - The public contract is the re-exported surface from `src/lib.rs` together with the intentional boundaries recorded in this matrix and the support/stability policy in `README.md`.
-- Note on semver: adding `Format::Whatwg` to the exhaustive `Format` enum is a semver-breaking addition for downstream exhaustive `match` expressions and should be released under a major version bump (`2.0.0`) rather than adding `#[non_exhaustive]`.
+- Public enum `#[non_exhaustive]` policy (`2.0.0`):
+  - Marked `#[non_exhaustive]` (8): `DecodeError`, `EncodeError`, `TemporalValueError` (extensible error taxonomies), plus `Format`, `ListFormat`, `Duplicates`, `SortMode`, and `TemporalValue` (extensible configuration/value enums so future variants such as additional formats or temporal kinds remain semver-compatible).
+  - Intentionally exhaustive (8): `Charset` (fixed binary UTF-8 / ISO-8859-1 upstream sentinel pair), `DecodeKind` (binary key/value callback discriminator), `Delimiter` (closed literal string vs regex pair), `WhitelistSelector` (closed object-key vs array-index pair), `EncodeFilter` (closed whitelist vs function pair), `FilterResult` (closed keep/omit/replace callback outcome triple), `EncodeToken` (deliberately kept exhaustive for `EncodeTokenEncoder` callback ergonomics), and `Value` (core AST where exhaustive matching is the primary consumer API).
 - Optional features (`serde`, `chrono`, and `time`) follow the same MSRV and platform support policy as the core crate.
 - Rust does not silently inherit every sibling-port divergence. When sibling ports disagree and there is no clear shared correction, the crate stays Node-compatible by default.
 - Swift-derived encode/decode edge cases are imported selectively:
