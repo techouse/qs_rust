@@ -23,7 +23,7 @@
 //!   tracked lazily in `generated_indices` (pruned if overwritten or removed)
 //!   so subsequent shifts move generated slots monotonically while leaving
 //!   explicit non-canonical string keys untouched. Both [`next_free_index`] and
-//!   [`shift_overflow_entries`] skip any occupied explicit string key so
+//!   `merge::shift_overflow_for_scalar` skip any occupied explicit string key so
 //!   collisions never overwrite user data.
 
 use std::collections::HashSet;
