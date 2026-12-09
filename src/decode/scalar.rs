@@ -127,8 +127,9 @@ pub(super) fn interpret_numeric_entities_in_node(node: Node) -> Node {
         Node::Value(Value::String(text)) => {
             Node::scalar(Value::String(interpret_numeric_entities(&text)))
         }
-        Node::Array(items) => Node::Array(
+        Node::Array(items) => Node::array(
             items
+                .into_vec()
                 .into_iter()
                 .map(interpret_numeric_entities_in_node)
                 .collect(),

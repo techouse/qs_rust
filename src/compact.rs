@@ -62,12 +62,12 @@ pub(crate) fn compact(node: Node, allow_sparse_lists: bool) -> Node {
                         frame.phase = CompactPhase::ObjectIter;
                     }
                     Node::Array(items) => {
-                        frame.array_source = items;
+                        frame.array_source = items.into_vec();
                         frame.is_conflict_array = false;
                         frame.phase = CompactPhase::ArrayIter;
                     }
                     Node::ConflictArray(items) => {
-                        frame.array_source = items;
+                        frame.array_source = items.into_vec();
                         frame.is_conflict_array = true;
                         frame.phase = CompactPhase::ArrayIter;
                     }
@@ -127,9 +127,9 @@ pub(crate) fn compact(node: Node, allow_sparse_lists: bool) -> Node {
                 if frame.array_index >= frame.array_source.len() {
                     let items = std::mem::take(&mut frame.array_result);
                     let result = if frame.is_conflict_array {
-                        Node::ConflictArray(items)
+                        Node::conflict_array(items)
                     } else {
-                        Node::Array(items)
+                        Node::array(items)
                     };
                     finish_compact_frame(&mut stack, &mut last_result, result);
                     continue;
@@ -203,7 +203,7 @@ pub(crate) fn node_to_value(node: Node) -> Value {
                         frame.phase = CompactPhase::ObjectIter;
                     }
                     Node::Array(items) | Node::ConflictArray(items) => {
-                        frame.array_source = items;
+                        frame.array_source = items.into_vec();
                         frame.phase = CompactPhase::ArrayIter;
                     }
                 }

@@ -280,7 +280,7 @@ pub(super) fn node_list_length_for_combine(node: &Node) -> u64 {
 
 pub(super) fn node_from_value(value: Value) -> Node {
     match value {
-        Value::Array(items) => Node::Array(items.into_iter().map(node_from_value).collect()),
+        Value::Array(items) => Node::array(items.into_iter().map(node_from_value).collect()),
         Value::Object(entries) => Node::Object(
             entries
                 .into_iter()

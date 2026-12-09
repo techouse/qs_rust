@@ -168,7 +168,7 @@ fn default_insert_keeps_concrete_storage_until_parsing_is_required() {
     insert_default_value_with_duplicates(
         &mut parsed_values,
         "a".to_owned(),
-        ParsedFlatValue::parsed(Node::Array(vec![Node::scalar(scalar("1"))]), true),
+        ParsedFlatValue::parsed(Node::array(vec![Node::scalar(scalar("1"))]), true),
         &DecodeOptions::new(),
         Duplicates::Combine,
     )
@@ -182,7 +182,7 @@ fn default_insert_first_ignores_late_parsed_values_for_existing_concrete_keys() 
     insert_default_value_with_duplicates(
         &mut values,
         "a".to_owned(),
-        ParsedFlatValue::parsed(Node::Array(vec![Node::scalar(scalar("2"))]), true),
+        ParsedFlatValue::parsed(Node::array(vec![Node::scalar(scalar("2"))]), true),
         &DecodeOptions::new().with_duplicates(Duplicates::First),
         Duplicates::First,
     )

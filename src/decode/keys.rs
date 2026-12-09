@@ -124,9 +124,9 @@ fn parse_object(
             }
 
             if should_create_empty_list(options, &leaf) {
-                leaf = Node::Array(Vec::new());
+                leaf = Node::array(Vec::new());
             } else {
-                leaf = combine_with_limit(Node::Array(Vec::new()), leaf, options)?;
+                leaf = combine_with_limit(Node::array(Vec::new()), leaf, options)?;
             }
             continue;
         }
@@ -163,7 +163,7 @@ fn parse_object(
                         items.push(Node::Undefined);
                     }
                 }
-                leaf = Node::Array(items);
+                leaf = Node::array(items);
                 continue;
             }
 

@@ -5,7 +5,7 @@ use std::collections::{HashSet, VecDeque};
 use indexmap::IndexMap;
 
 use crate::error::DecodeError;
-use crate::internal::node::Node;
+use crate::internal::node::{ListItems, Node};
 use crate::internal::overflow::{
     array_to_numeric_object, finalize_list, finalize_list_occupied, max_numeric_index,
     next_free_index, parse_canonical_index, parse_generated_index, prune_generated_indices,
@@ -56,34 +56,20 @@ pub(crate) fn merge(
                 }
 
                 if !source.is_map_like() {
+                    let target_is_conflict = matches!(&target, Node::ConflictArray(_));
                     match target {
-                        Node::Array(target_items) => {
-                            match merge_list_with_non_map(target_items, false, source, options)? {
+                        Node::Array(target_items) | Node::ConflictArray(target_items) => {
+                            match merge_list_with_non_map(
+                                target_items,
+                                target_is_conflict,
+                                source,
+                                options,
+                            )? {
                                 ListNonMapOutcome::Finished(result) => {
                                     finish_frame(&mut stack, &mut last_result, result);
                                 }
                                 ListNonMapOutcome::ArrayIter {
                                     array_items,
-                                    target_is_conflict,
-                                    source_array,
-                                } => {
-                                    frame.array_items = array_items;
-                                    frame.target_is_conflict_array = target_is_conflict;
-                                    frame.source_array = source_array;
-                                    frame.array_index = 0;
-                                    frame.phase = MergePhase::ArrayIter;
-                                }
-                            }
-                            continue;
-                        }
-                        Node::ConflictArray(target_items) => {
-                            match merge_list_with_non_map(target_items, true, source, options)? {
-                                ListNonMapOutcome::Finished(result) => {
-                                    finish_frame(&mut stack, &mut last_result, result);
-                                }
-                                ListNonMapOutcome::ArrayIter {
-                                    array_items,
-                                    target_is_conflict,
                                     source_array,
                                 } => {
                                     frame.array_items = array_items;
@@ -98,7 +84,7 @@ pub(crate) fn merge(
                         Node::Object(mut entries) => match source {
                             Node::Array(source_items) | Node::ConflictArray(source_items) => {
                                 frame.map_result = entries;
-                                frame.source_entries = array_to_entries(source_items);
+                                frame.source_entries = array_to_entries(source_items.into_vec());
                                 frame.map_mode = MapMode::Plain;
                                 frame.phase = MergePhase::MapIter;
                                 continue;
@@ -135,7 +121,7 @@ pub(crate) fn merge(
                         } => match source {
                             Node::Array(source_items) | Node::ConflictArray(source_items) => {
                                 frame.map_result = entries;
-                                frame.source_entries = array_to_entries(source_items);
+                                frame.source_entries = array_to_entries(source_items.into_vec());
                                 frame.map_mode = MapMode::Conflict { max_index };
                                 frame.phase = MergePhase::MapIter;
                                 continue;
@@ -190,7 +176,7 @@ pub(crate) fn merge(
                                 let pruned_gen =
                                     prune_generated_indices(&entries, generated_indices);
                                 frame.map_result = entries;
-                                frame.source_entries = array_to_entries(source_items);
+                                frame.source_entries = array_to_entries(source_items.into_vec());
                                 frame.map_mode = MapMode::Overflow {
                                     max_index,
                                     generated_indices: pruned_gen,
@@ -225,7 +211,7 @@ pub(crate) fn merge(
                                 let mut merged =
                                     Vec::with_capacity(1usize.saturating_add(source_items.len()));
                                 merged.push(other);
-                                merged.extend(source_items);
+                                merged.extend(source_items.into_vec());
                                 let result = finalize_list(merged, options)?;
                                 finish_frame(&mut stack, &mut last_result, result);
                                 continue;
@@ -328,10 +314,10 @@ pub(crate) fn merge(
             MergePhase::ArrayIter => {
                 if frame.array_index >= frame.source_array.len() {
                     let result = if !options.parse_lists
-                        && frame.array_items.iter().any(Node::is_undefined)
+                        && frame.array_items.occupied() < frame.array_items.len()
                     {
                         Node::Object(array_to_numeric_object(
-                            std::mem::take(&mut frame.array_items),
+                            std::mem::take(&mut frame.array_items).into_vec(),
                             false,
                         ))
                     } else {
@@ -352,10 +338,10 @@ pub(crate) fn merge(
                     continue;
                 }
 
-                if index < frame.array_items.len() && !frame.array_items[index].is_undefined() {
-                    if frame.array_items[index].is_container() && item.is_container() {
-                        let child_target =
-                            std::mem::replace(&mut frame.array_items[index], Node::Undefined);
+                let existing = frame.array_items.as_slice().get(index);
+                if let Some(existing) = existing.filter(|node| !node.is_undefined()) {
+                    if existing.is_container() && item.is_container() {
+                        let child_target = frame.array_items.place(index, Node::Undefined);
                         frame.pending_array_index = Some(index);
                         frame.phase = MergePhase::ArrayAwait;
                         stack.push(MergeFrame::start(child_target, item, options));
@@ -363,10 +349,7 @@ pub(crate) fn merge(
                         frame.array_items.push(item);
                     }
                 } else {
-                    if index >= frame.array_items.len() {
-                        frame.array_items.resize(index + 1, Node::Undefined);
-                    }
-                    frame.array_items[index] = item;
+                    frame.array_items.place(index, item);
                 }
             }
             MergePhase::ArrayAwait => {
@@ -375,7 +358,7 @@ pub(crate) fn merge(
                     .pending_array_index
                     .take()
                     .expect("missing array slot");
-                frame.array_items[index] = child;
+                frame.array_items.place(index, child);
                 frame.phase = MergePhase::ArrayIter;
             }
         }
@@ -387,14 +370,13 @@ pub(crate) fn merge(
 enum ListNonMapOutcome {
     Finished(Node),
     ArrayIter {
-        array_items: Vec<Node>,
-        target_is_conflict: bool,
+        array_items: ListItems,
         source_array: Vec<Node>,
     },
 }
 
 fn merge_list_with_non_map(
-    target_items: Vec<Node>,
+    mut target_items: ListItems,
     target_is_conflict: bool,
     source: Node,
     options: &DecodeOptions,
@@ -403,34 +385,27 @@ fn merge_list_with_non_map(
         Node::Array(source_items) | Node::ConflictArray(source_items) => {
             Ok(ListNonMapOutcome::ArrayIter {
                 array_items: target_items,
-                target_is_conflict,
-                source_array: source_items,
+                source_array: source_items.into_vec(),
             })
         }
         other => {
-            if !options.parse_lists && target_items.iter().any(Node::is_undefined) {
-                let mut merged = target_items;
-                merged.push(other);
-                let entries = array_to_numeric_object(merged, false);
+            if !options.parse_lists && target_items.occupied() < target_items.len() {
+                target_items.push(other);
+                let entries = array_to_numeric_object(target_items.into_vec(), false);
                 return Ok(ListNonMapOutcome::Finished(Node::Object(entries)));
             }
 
             let next_index = target_items.len() as u64;
             let exceeds = target_items.len() >= options.list_limit
-                && target_items
-                    .iter()
-                    .filter(|item| !item.is_undefined())
-                    .count()
-                    >= options.list_limit;
+                && target_items.occupied() >= options.list_limit;
             if exceeds {
                 if options.throw_on_limit_exceeded {
                     return Err(DecodeError::ListLimitExceeded {
                         limit: options.list_limit,
                     });
                 }
-                let mut merged = target_items;
-                merged.push(other);
-                let entries = array_to_numeric_object(merged, false);
+                target_items.push(other);
+                let entries = array_to_numeric_object(target_items.into_vec(), false);
                 return Ok(ListNonMapOutcome::Finished(Node::OverflowObject {
                     entries,
                     max_index: next_index,
@@ -438,12 +413,11 @@ fn merge_list_with_non_map(
                 }));
             }
 
-            let mut merged = target_items;
-            merged.push(other);
+            target_items.push(other);
             let result = if target_is_conflict {
-                Node::ConflictArray(merged)
+                Node::ConflictArray(target_items)
             } else {
-                Node::Array(merged)
+                Node::Array(target_items)
             };
             Ok(ListNonMapOutcome::Finished(result))
         }
@@ -451,13 +425,13 @@ fn merge_list_with_non_map(
 }
 
 fn setup_list_plus_map(
-    target_items: Vec<Node>,
+    target_items: ListItems,
     target_is_conflict: bool,
     source: Node,
     frame: &mut MergeFrame<'_>,
 ) {
     let target_len = target_items.len();
-    let target_entries = array_to_numeric_object(target_items, false);
+    let target_entries = array_to_numeric_object(target_items.into_vec(), false);
     match source {
         Node::OverflowObject {
             entries: source_entries,
@@ -660,9 +634,9 @@ fn limited_pair(
 
     let pair = vec![first, second];
     Ok(if mark_conflict {
-        Node::ConflictArray(pair)
+        Node::conflict_array(pair)
     } else {
-        Node::Array(pair)
+        Node::array(pair)
     })
 }
 
@@ -684,7 +658,7 @@ struct MergeFrame<'a> {
     source_entries: VecDeque<(String, Node)>,
     map_mode: MapMode,
     pending_map_index: Option<usize>,
-    array_items: Vec<Node>,
+    array_items: ListItems,
     target_is_conflict_array: bool,
     source_array: Vec<Node>,
     array_index: usize,
@@ -702,7 +676,7 @@ impl<'a> MergeFrame<'a> {
             source_entries: VecDeque::new(),
             map_mode: MapMode::Plain,
             pending_map_index: None,
-            array_items: Vec::new(),
+            array_items: ListItems::default(),
             target_is_conflict_array: false,
             source_array: Vec::new(),
             array_index: 0,

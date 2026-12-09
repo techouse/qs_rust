@@ -17,13 +17,13 @@ fn scalar_helpers_cover_custom_decoders_and_recursive_numeric_entity_nodes() {
     );
     assert_eq!(interpret_numeric_entities("plain"), "plain");
 
-    let interpreted = interpret_numeric_entities_in_node(Node::Array(vec![
+    let interpreted = interpret_numeric_entities_in_node(Node::array(vec![
         Node::scalar(Value::String("&#65;".to_owned())),
         Node::scalar(Value::String("plain".to_owned())),
     ]));
     assert_eq!(
         interpreted,
-        Node::Array(vec![
+        Node::array(vec![
             Node::scalar(Value::String("A".to_owned())),
             Node::scalar(Value::String("plain".to_owned())),
         ])

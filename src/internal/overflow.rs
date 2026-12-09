@@ -31,7 +31,7 @@ use std::collections::HashSet;
 use indexmap::IndexMap;
 
 use crate::error::DecodeError;
-use crate::internal::node::Node;
+use crate::internal::node::{ListItems, Node};
 use crate::options::DecodeOptions;
 
 /// Maximum canonical numeric array/overflow/conflict index (`2^53 - 1`),
@@ -207,31 +207,72 @@ pub(crate) fn finalize_list(
     if list_limit_overflow(items.len() as u64, options)? {
         Ok(overflow_from_items(items))
     } else {
-        Ok(Node::Array(items))
+        Ok(Node::array(items))
     }
 }
 
 pub(crate) fn finalize_list_occupied(
-    items: Vec<Node>,
+    mut items: ListItems,
     is_conflict: bool,
     options: &DecodeOptions,
 ) -> Result<Node, DecodeError> {
-    if items.len() <= options.list_limit {
-        return Ok(if is_conflict {
-            Node::ConflictArray(items)
-        } else {
-            Node::Array(items)
-        });
+    if items.len() > options.list_limit && list_limit_overflow(items.occupied() as u64, options)? {
+        Ok(overflow_from_items(items.into_vec()))
+    } else if is_conflict {
+        Ok(Node::ConflictArray(items))
+    } else {
+        Ok(Node::Array(items))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use super::{
+        MAX_SAFE_ARRAY_INDEX, decimal_digit_len, parse_bounded_canonical_u64, parse_generated_index,
+    };
+
+    #[test]
+    fn bounded_index_parser_checks_ascii_digits_width_and_u64_range() {
+        assert_eq!(decimal_digit_len(0), 1);
+        assert_eq!(parse_bounded_canonical_u64("0", 1), Some(0));
+        assert_eq!(parse_bounded_canonical_u64("9", 1), Some(9));
+        assert_eq!(
+            parse_bounded_canonical_u64("18446744073709551615", 20),
+            Some(u64::MAX)
+        );
+        for (key, max_digits) in [
+            ("", 1),
+            ("x", 1),
+            ("09", 2),
+            ("１", 3),
+            ("1x", 2),
+            ("123", 2),
+            ("18446744073709551616", 20),
+        ] {
+            assert_eq!(parse_bounded_canonical_u64(key, max_digits), None, "{key}");
+        }
     }
 
-    let occupied = items.iter().filter(|item| !item.is_undefined()).count() as u64;
-    if list_limit_overflow(occupied, options)? {
-        Ok(overflow_from_items(items))
-    } else {
-        Ok(if is_conflict {
-            Node::ConflictArray(items)
-        } else {
-            Node::Array(items)
-        })
+    #[test]
+    fn generated_index_parser_ignores_explicit_keys_without_provenance() {
+        let generated_index = MAX_SAFE_ARRAY_INDEX + 1;
+        let max_index = generated_index + 1;
+        let key = generated_index.to_string();
+        assert_eq!(parse_generated_index(&key, max_index, None), None);
+        assert_eq!(
+            parse_generated_index(&key, max_index, Some(&HashSet::new())),
+            None
+        );
+        let generated = HashSet::from([generated_index]);
+        assert_eq!(
+            parse_generated_index(&key, max_index, Some(&generated)),
+            Some(generated_index)
+        );
+        assert_eq!(
+            parse_generated_index(&max_index.to_string(), max_index, Some(&generated)),
+            None
+        );
     }
 }

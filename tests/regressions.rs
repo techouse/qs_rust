@@ -763,6 +763,7 @@ fn v6_17_1_u6_u7_u12_u17_u18_u20_u21_u24_regressions() {
     // U20: depth: 0 keeps keys flat except one wrapping [...] pair.
     let depth0 = DecodeOptions::new().with_depth(0);
     assert_eq!(decode("[a]=b", &depth0).unwrap().get("a"), Some(&s("b")));
+    assert_eq!(decode("[]=x", &depth0).unwrap().get("0"), Some(&s("x")));
     assert_eq!(
         decode("[[toString]]=foo", &depth0)
             .unwrap()

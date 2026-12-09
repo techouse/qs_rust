@@ -37,7 +37,7 @@ fn combine_with_limit_flattens_overflow_appends_and_respects_throw_on_limit_exce
         max_index: 1,
         generated_indices: None,
     };
-    let next = Node::Array(vec![
+    let next = Node::array(vec![
         Node::scalar(Value::String("c".to_owned())),
         Node::scalar(Value::String("d".to_owned())),
     ]);
@@ -95,7 +95,7 @@ fn combine_with_limit_skips_undefined_items_inside_overflow_appends() {
         max_index: 0,
         generated_indices: None,
     };
-    let next = Node::Array(vec![
+    let next = Node::array(vec![
         Node::Undefined,
         Node::scalar(Value::String("b".to_owned())),
     ]);
