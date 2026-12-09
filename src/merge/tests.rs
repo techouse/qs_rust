@@ -904,7 +904,7 @@ fn merge_conflict_lifecycle_and_overflow_precedence() {
 
     // Strict limit rejects nextConflict >= list_limit.
     let err = merge(
-        step2,
+        step2.clone(),
         scalar("r"),
         &DecodeOptions::new()
             .with_list_limit(2)
@@ -912,6 +912,31 @@ fn merge_conflict_lifecycle_and_overflow_precedence() {
     )
     .unwrap_err();
     assert!(err.is_list_limit_exceeded());
+
+    let overflow = Node::OverflowObject {
+        entries: [("21".to_owned(), scalar("overflow"))].into(),
+        max_index: 21,
+        generated_indices: None,
+    };
+    let promoted = merge(step2, overflow, &opts).unwrap();
+    assert_eq!(
+        merge(promoted, scalar("tail"), &opts).unwrap(),
+        Node::OverflowObject {
+            entries: [
+                (
+                    "0".to_owned(),
+                    Node::Object([("z".to_owned(), scalar("o"))].into()),
+                ),
+                ("1".to_owned(), scalar("p")),
+                ("y".to_owned(), scalar("q")),
+                ("21".to_owned(), scalar("overflow")),
+                ("22".to_owned(), scalar("tail")),
+            ]
+            .into(),
+            max_index: 22,
+            generated_indices: None,
+        }
+    );
 }
 
 #[test]

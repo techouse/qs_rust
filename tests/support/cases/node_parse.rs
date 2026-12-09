@@ -1056,7 +1056,7 @@ fn qs_6_17_1_cases() -> Vec<DecodeParityCase> {
         node_parse_case(
             "interpret numeric entities preserves comma overflow objects",
             "charset",
-            "a=b,c%20d,e%2Bf",
+            "a=%26%239786%3B,c%20d,e%2Bf",
             DecodeOptions::new()
                 .with_comma(true)
                 .with_list_limit(2)

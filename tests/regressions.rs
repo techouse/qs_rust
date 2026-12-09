@@ -735,19 +735,22 @@ fn v6_17_1_u6_u7_u12_u17_u18_u20_u21_u24_regressions() {
         Some(&Value::Array(vec![s("☺"), s("😀")]))
     );
     let comma_overflow_opts = latin1_entities.clone().with_list_limit(2);
-    let expected_overflow = obj(vec![("0", s("b")), ("1", s("c d")), ("2", s("e+f"))]);
+    let overflow_query = "a=%26%239786%3B,c%20d,e%2Bf";
+    let expected_overflow = obj(vec![("0", s("☺")), ("1", s("c d")), ("2", s("e+f"))]);
     assert_eq!(
-        decode("a=b,c%20d,e%2Bf", &comma_overflow_opts)
+        decode(overflow_query, &comma_overflow_opts)
             .unwrap()
             .get("a"),
         Some(&expected_overflow)
     );
     let custom_comma_overflow =
         comma_overflow_opts.with_decoder(Some(qs_rust::DecodeDecoder::new(|raw, _, _| {
-            raw.replace("%20", " ").replace("%2B", "+")
+            raw.replace("%26%239786%3B", "&#9786;")
+                .replace("%20", " ")
+                .replace("%2B", "+")
         })));
     assert_eq!(
-        decode("a=b,c%20d,e%2Bf", &custom_comma_overflow)
+        decode(overflow_query, &custom_comma_overflow)
             .unwrap()
             .get("a"),
         Some(&expected_overflow)
