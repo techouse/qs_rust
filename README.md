@@ -146,7 +146,7 @@ assert_eq!(custom_delimiter.get("a"), Some(&Value::String("b".to_owned())));
 assert_eq!(custom_delimiter.get("c"), Some(&Value::String("d".to_owned())));
 ```
 
-By default, decoding depth is `5`, parameter limit is `1000`, lists are compacted, and duplicate keys are combined into arrays. Setting `with_depth(0)` keeps keys flat (including percent-encoded brackets such as `a%5Bb%5D=c` → `"a[b]": "c"`), except that one wrapping bracket pair around the whole key is still stripped (`[a]=b` → `"a": "b"`, `[[a]]=b` → `"[a]": "b"`, while `[abc=v` and `[a]b=foo` stay verbatim).
+By default, decoding depth is `5`, parameter limit is `1000`, lists are compacted, and duplicate keys are combined into arrays. Setting `with_depth(0)` keeps keys flat, including percent-encoded brackets (`a%5Bb%5D=c` → `"a[b]": "c"`). An ordinary key wrapped in one bracket pair loses that pair (`[a]=b` → `"a": "b"`, `[[a]]=b` → `"[a]": "b"`), while `[abc=v` and `[a]b=foo` stay as written. With `allow_dots` enabled, `a.b=c` still produces the flat key `"a[b]"`. With default list parsing, `[]=x` produces the root key `"0"`.
 
 ### Dots, Lists, Duplicates, and Scalar Values
 

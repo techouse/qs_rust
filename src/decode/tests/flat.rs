@@ -54,7 +54,7 @@ fn finalize_flat_preserves_concrete_nested_containers() {
     values.insert(
         "list".to_owned(),
         ParsedFlatValue::parsed(
-            Node::Array(vec![
+            Node::array(vec![
                 Node::Object(
                     [(
                         "inner".to_owned(),
@@ -136,7 +136,7 @@ fn finalize_flat_compacts_only_marked_values() {
     values.insert(
         "compacted".to_owned(),
         ParsedFlatValue::parsed(
-            Node::Array(vec![
+            Node::array(vec![
                 Node::Undefined,
                 Node::scalar(Value::String("y".to_owned())),
             ]),

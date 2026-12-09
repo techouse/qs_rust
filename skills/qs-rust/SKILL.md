@@ -168,9 +168,10 @@ Use these options with `decode(query, &DecodeOptions::new()...)`:
 - Comma-separated values such as `a=b,c`: `with_comma(true)`. A comma group
   assigned through `a[]=` (`a[]=b,c&a[]=d` → `[["b", "c"], "d"]`) counts as one
   outer list element, unlike unbracketed `a=b,c&a=d` (`["b", "c", "d"]`).
-- Depth `0`: `with_depth(0)` keeps keys flat (including percent-encoded
-  brackets), except that one wrapping `[...]` pair around the whole key is still
-  stripped (`[a]=b` → `"a": "b"`, while `[abc=v` and `[a]b=foo` stay verbatim).
+- At depth `0`, `with_depth(0)` keeps keys flat, including percent-encoded brackets.
+  An ordinary key wrapped in one bracket pair still loses that pair
+  (`[a]=b` → `"a": "b"`). With `allow_dots` enabled, `a.b=c` yields the flat key
+  `"a[b]"`. With default list parsing, `[]=x` yields the root key `"0"`.
 - Tokens without `=` as null: `with_strict_null_handling(true)`.
 - Custom delimiters: `with_delimiter(Delimiter::String(";".to_owned()))`, or
   `with_delimiter(Delimiter::Regex(regex))` when the app also depends on

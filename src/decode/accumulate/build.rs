@@ -54,7 +54,7 @@ fn parse_list_value(
         }
         items.push(Node::scalar(Value::String(value[start..].to_owned())));
 
-        return Ok(Node::Array(items));
+        return Ok(Node::array(items));
     }
 
     if options.throw_on_limit_exceeded
@@ -184,8 +184,9 @@ fn decode_value_node(node: Node, charset: Charset, options: &DecodeOptions) -> N
             DecodeKind::Value,
             options,
         ))),
-        Node::Array(items) => Node::Array(
+        Node::Array(items) => Node::array(
             items
+                .into_vec()
                 .into_iter()
                 .map(|item| decode_value_node(item, charset, options))
                 .collect(),
@@ -262,7 +263,7 @@ pub(super) fn build_direct_value(
                 node: Node::Array(items),
                 needs_compaction,
             }) => DirectBuiltValue::Promote(ParsedFlatValue::parsed(
-                Node::Array(vec![Node::Array(items)]),
+                Node::array(vec![Node::Array(items)]),
                 needs_compaction,
             )),
             other => other,
@@ -284,7 +285,7 @@ pub(super) fn build_direct_value(
             node: Node::Array(items),
             needs_compaction,
         }) => DirectBuiltValue::Promote(ParsedFlatValue::parsed(
-            finalize_list(items, options)?,
+            finalize_list(items.into_vec(), options)?,
             needs_compaction,
         )),
         other => other,
@@ -325,11 +326,11 @@ pub(super) fn build_custom_value(
     };
 
     if part.has_bracket_suffix_assignment && matches!(value, Node::Array(_)) {
-        value = Node::Array(vec![value]);
+        value = Node::array(vec![value]);
     }
 
     if let Node::Array(items) = value {
-        value = finalize_list(items, options)?;
+        value = finalize_list(items.into_vec(), options)?;
     }
 
     Ok(ParsedFlatValue::parsed(value, true))

@@ -215,11 +215,12 @@ impl DecodeOptions {
 
     /// Sets the maximum structured depth considered during decode.
     ///
-    /// Setting `depth` to `0` keeps keys flat (including percent-encoded
-    /// brackets such as `a%5Bb%5D=c` → `"a[b]"`: `"c"`), except that a single
-    /// wrapping bracket pair around the whole key is still stripped
-    /// (`[a]=b` → `"a"`: `"b"`, `[[a]]=b` → `"[a]"`: `"b"`, while `[abc=v` and
-    /// `[a]b=foo` stay verbatim).
+    /// Setting `depth` to `0` keeps keys flat, including percent-encoded brackets
+    /// (`a%5Bb%5D=c` → `"a[b]": "c"`). An ordinary key wrapped in one bracket pair
+    /// loses that pair (`[a]=b` → `"a": "b"`, `[[a]]=b` → `"[a]": "b"`).
+    /// Dot normalization still runs when `allow_dots` is enabled
+    /// (`a.b=c` → `"a[b]": "c"`), and with default list parsing `[]=x` yields
+    /// the root key `"0"`.
     pub fn with_depth(mut self, depth: usize) -> Self {
         self.depth = depth;
         self

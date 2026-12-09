@@ -176,7 +176,7 @@ fn builder_limit_and_custom_array_decode_edges_are_covered() {
     .unwrap();
     assert_eq!(
         decoded_array.into_node(),
-        Node::Array(vec![scalar("A"), scalar("B")])
+        Node::array(vec![scalar("A"), scalar("B")])
     );
 }
 

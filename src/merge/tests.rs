@@ -92,11 +92,11 @@ fn merge_overflow_preserves_noncanonical_keys_without_advancing_max_index() {
 #[test]
 fn merge_array_map_like_children_reuses_undefined_holes_before_appending() {
     let merged = merge(
-        Node::Array(vec![
+        Node::array(vec![
             Node::Object([("left".to_owned(), scalar("a"))].into()),
             Node::Undefined,
         ]),
-        Node::Array(vec![
+        Node::array(vec![
             Node::Undefined,
             Node::Object([("right".to_owned(), scalar("b"))].into()),
         ]),
@@ -106,7 +106,7 @@ fn merge_array_map_like_children_reuses_undefined_holes_before_appending() {
 
     assert_eq!(
         merged,
-        Node::Array(vec![
+        Node::array(vec![
             Node::Object([("left".to_owned(), scalar("a"))].into()),
             Node::Object([("right".to_owned(), scalar("b"))].into()),
         ])
@@ -131,13 +131,17 @@ fn merge_short_circuits_null_sources_and_undefined_targets() {
         merge(Node::Undefined, source.clone(), &DecodeOptions::new()).unwrap(),
         source
     );
+    assert_eq!(
+        merge(Node::Undefined, scalar("value"), &DecodeOptions::new()).unwrap(),
+        scalar("value")
+    );
 }
 
 #[test]
 fn merge_sparse_arrays_can_fall_back_to_numeric_objects_when_lists_are_disabled() {
     let merged = merge(
-        Node::Array(vec![scalar("keep"), Node::Undefined]),
-        Node::Array(vec![Node::Undefined]),
+        Node::array(vec![scalar("keep"), Node::Undefined]),
+        Node::array(vec![Node::Undefined]),
         &DecodeOptions::new().with_parse_lists(false),
     )
     .unwrap();
@@ -151,20 +155,20 @@ fn merge_sparse_arrays_can_fall_back_to_numeric_objects_when_lists_are_disabled(
 #[test]
 fn merge_arrays_append_non_undefined_values_and_scalars() {
     let merged_arrays = merge(
-        Node::Array(vec![scalar("a")]),
-        Node::Array(vec![Node::Undefined, scalar("b")]),
+        Node::array(vec![scalar("a")]),
+        Node::array(vec![Node::Undefined, scalar("b")]),
         &DecodeOptions::new(),
     )
     .unwrap();
-    assert_eq!(merged_arrays, Node::Array(vec![scalar("a"), scalar("b")]));
+    assert_eq!(merged_arrays, Node::array(vec![scalar("a"), scalar("b")]));
 
     let merged_scalar = merge(
-        Node::Array(vec![scalar("a")]),
+        Node::array(vec![scalar("a")]),
         scalar("b"),
         &DecodeOptions::new(),
     )
     .unwrap();
-    assert_eq!(merged_scalar, Node::Array(vec![scalar("a"), scalar("b")]));
+    assert_eq!(merged_scalar, Node::array(vec![scalar("a"), scalar("b")]));
 }
 
 #[test]
@@ -177,7 +181,7 @@ fn merge_object_with_array_merges_existing_numeric_children() {
             )]
             .into(),
         ),
-        Node::Array(vec![
+        Node::array(vec![
             Node::Object([("right".to_owned(), scalar("b"))].into()),
             Node::Undefined,
             scalar("c"),
@@ -216,7 +220,7 @@ fn merge_overflow_objects_append_arrays_and_scalars() {
     };
     let merged_array = merge(
         overflow.clone(),
-        Node::Array(vec![Node::Undefined, scalar("b")]),
+        Node::array(vec![Node::Undefined, scalar("b")]),
         &DecodeOptions::new(),
     )
     .unwrap();
@@ -252,7 +256,7 @@ fn merge_array_into_overflow_object_merges_colliding_numeric_keys() {
             max_index: 1,
             generated_indices: None,
         },
-        Node::Array(vec![scalar("b")]),
+        Node::array(vec![scalar("b")]),
         &DecodeOptions::new().with_list_limit(1),
     )
     .unwrap();
@@ -282,7 +286,7 @@ fn merge_array_into_overflow_object_merges_colliding_numeric_keys() {
 #[test]
 fn merge_arrays_into_overflow_sources_track_max_indices() {
     let merged = merge(
-        Node::Array(vec![scalar("a")]),
+        Node::array(vec![scalar("a")]),
         Node::OverflowObject {
             entries: [("2".to_owned(), scalar("c"))].into(),
             max_index: 2,
@@ -306,7 +310,7 @@ fn merge_arrays_into_overflow_sources_track_max_indices() {
 fn merge_scalar_and_object_source_wraps_into_array() {
     let source = Node::Object([("field".to_owned(), scalar("value"))].into());
     let merged = merge(scalar("a"), source.clone(), &DecodeOptions::new()).unwrap();
-    assert_eq!(merged, Node::Array(vec![scalar("a"), source]));
+    assert_eq!(merged, Node::array(vec![scalar("a"), source]));
 }
 
 #[test]
@@ -352,14 +356,14 @@ fn merge_strict_merge_true_wraps_object_scalar_conflicts() {
 
     let merged = merge(target.clone(), scalar("d"), &DecodeOptions::new()).unwrap();
 
-    assert_eq!(merged, Node::ConflictArray(vec![target, scalar("d")]));
+    assert_eq!(merged, Node::conflict_array(vec![target, scalar("d")]));
 }
 
 #[test]
 fn merge_helpers_recognize_containers_and_extract_entries() {
     assert!(Node::Object([("field".to_owned(), scalar("value"))].into()).is_container());
-    assert!(Node::Array(vec![scalar("value")]).is_container());
-    assert!(Node::ConflictArray(vec![scalar("value")]).is_container());
+    assert!(Node::array(vec![scalar("value")]).is_container());
+    assert!(Node::conflict_array(vec![scalar("value")]).is_container());
     assert!(!scalar("value").is_container());
     assert!(!Node::Undefined.is_container());
 
@@ -394,13 +398,13 @@ fn merge_helpers_recognize_containers_and_extract_entries() {
 #[test]
 fn merge_arrays_with_holes_append_scalar_sources_before_sparse_fallback() {
     let merged = merge(
-        Node::Array(vec![Node::Undefined]),
+        Node::array(vec![Node::Undefined]),
         scalar("value"),
         &DecodeOptions::new(),
     )
     .unwrap();
 
-    assert_eq!(merged, Node::Array(vec![Node::Undefined, scalar("value")]));
+    assert_eq!(merged, Node::array(vec![Node::Undefined, scalar("value")]));
 }
 
 #[test]
@@ -427,14 +431,14 @@ fn merge_overflow_targets_ignore_undefined_sources() {
 fn merge_scalar_targets_preserve_sparse_array_holes_for_limit_and_index_parity() {
     let merged = merge(
         scalar("root"),
-        Node::Array(vec![Node::Undefined, scalar("leaf")]),
+        Node::array(vec![Node::Undefined, scalar("leaf")]),
         &DecodeOptions::new(),
     )
     .unwrap();
 
     assert_eq!(
         merged,
-        Node::Array(vec![scalar("root"), Node::Undefined, scalar("leaf")])
+        Node::array(vec![scalar("root"), Node::Undefined, scalar("leaf")])
     );
 }
 
@@ -532,7 +536,7 @@ fn merge_overflow_objects_preserve_noncanonical_keys_from_other_overflows() {
 #[test]
 fn merge_array_targets_promote_to_objects_for_plain_map_sources() {
     let merged = merge(
-        Node::Array(vec![scalar("a")]),
+        Node::array(vec![scalar("a")]),
         Node::Object([("field".to_owned(), scalar("b"))].into()),
         &DecodeOptions::new(),
     )
@@ -553,7 +557,7 @@ fn merge_array_targets_promote_to_objects_for_plain_map_sources() {
 #[test]
 fn merge_empty_array_targets_keep_overflow_metadata_when_sources_are_overflow_maps() {
     let merged = merge(
-        Node::Array(Vec::new()),
+        Node::array(Vec::new()),
         Node::OverflowObject {
             entries: [("2".to_owned(), scalar("c"))].into(),
             max_index: 2,
@@ -576,10 +580,10 @@ fn merge_empty_array_targets_keep_overflow_metadata_when_sources_are_overflow_ma
 #[test]
 fn merge_map_like_arrays_append_new_items_after_skipping_undefined_entries() {
     let merged = merge(
-        Node::Array(vec![Node::Object(
+        Node::array(vec![Node::Object(
             [("left".to_owned(), scalar("a"))].into(),
         )]),
-        Node::Array(vec![
+        Node::array(vec![
             Node::Undefined,
             Node::Object([("right".to_owned(), scalar("b"))].into()),
         ]),
@@ -589,7 +593,7 @@ fn merge_map_like_arrays_append_new_items_after_skipping_undefined_entries() {
 
     assert_eq!(
         merged,
-        Node::Array(vec![
+        Node::array(vec![
             Node::Object([("left".to_owned(), scalar("a"))].into()),
             Node::Object([("right".to_owned(), scalar("b"))].into()),
         ])
@@ -599,11 +603,11 @@ fn merge_map_like_arrays_append_new_items_after_skipping_undefined_entries() {
 #[test]
 fn merge_map_like_arrays_can_fall_back_to_numeric_objects_when_holes_remain() {
     let merged = merge(
-        Node::Array(vec![
+        Node::array(vec![
             Node::Object([("left".to_owned(), scalar("a"))].into()),
             Node::Undefined,
         ]),
-        Node::Array(vec![Node::Undefined, Node::Undefined]),
+        Node::array(vec![Node::Undefined, Node::Undefined]),
         &DecodeOptions::new().with_parse_lists(false),
     )
     .unwrap();
@@ -623,7 +627,7 @@ fn merge_map_like_arrays_can_fall_back_to_numeric_objects_when_holes_remain() {
 #[test]
 fn merge_array_and_scalar_over_limit_promotes_to_overflow_object() {
     let merged = merge(
-        Node::Array(vec![scalar("a")]),
+        Node::array(vec![scalar("a")]),
         scalar("b"),
         &DecodeOptions::new().with_list_limit(1),
     )
@@ -642,7 +646,7 @@ fn merge_array_and_scalar_over_limit_promotes_to_overflow_object() {
 #[test]
 fn merge_array_and_scalar_over_limit_throws_in_strict_mode() {
     let error = merge(
-        Node::Array(vec![scalar("a")]),
+        Node::array(vec![scalar("a")]),
         scalar("b"),
         &DecodeOptions::new()
             .with_list_limit(1)
@@ -654,10 +658,69 @@ fn merge_array_and_scalar_over_limit_throws_in_strict_mode() {
 }
 
 #[test]
+fn sparse_list_limit_counts_appends_filled_holes_and_merged_children() {
+    let soft = DecodeOptions::new().with_list_limit(4);
+    let target = Node::array(vec![
+        Node::Object([("left".to_owned(), scalar("a"))].into()),
+        Node::Undefined,
+        Node::Undefined,
+        scalar("original"),
+    ]);
+    let appended = merge(target, scalar("appended"), &soft).unwrap();
+    let filled = merge(
+        appended,
+        Node::array(vec![
+            Node::Object([("right".to_owned(), scalar("b"))].into()),
+            scalar("filled"),
+        ]),
+        &soft,
+    )
+    .unwrap();
+    let child = Node::Object(
+        [
+            ("left".to_owned(), scalar("a")),
+            ("right".to_owned(), scalar("b")),
+        ]
+        .into(),
+    );
+    assert_eq!(
+        filled,
+        Node::array(vec![
+            child.clone(),
+            scalar("filled"),
+            Node::Undefined,
+            scalar("original"),
+            scalar("appended"),
+        ])
+    );
+    let strict = soft.clone().with_throw_on_limit_exceeded(true);
+    assert!(
+        merge(filled.clone(), scalar("tail"), &strict)
+            .unwrap_err()
+            .is_list_limit_exceeded()
+    );
+    assert_eq!(
+        merge(filled, scalar("tail"), &soft).unwrap(),
+        Node::OverflowObject {
+            entries: [
+                ("0".to_owned(), child),
+                ("1".to_owned(), scalar("filled")),
+                ("3".to_owned(), scalar("original")),
+                ("4".to_owned(), scalar("appended")),
+                ("5".to_owned(), scalar("tail")),
+            ]
+            .into(),
+            max_index: 5,
+            generated_indices: None,
+        }
+    );
+}
+
+#[test]
 fn merge_arrays_over_limit_promote_to_overflow_object() {
     let merged = merge(
-        Node::Array(vec![scalar("a")]),
-        Node::Array(vec![scalar("b")]),
+        Node::array(vec![scalar("a")]),
+        Node::array(vec![scalar("b")]),
         &DecodeOptions::new().with_list_limit(1),
     )
     .unwrap();
@@ -675,10 +738,10 @@ fn merge_arrays_over_limit_promote_to_overflow_object() {
 #[test]
 fn merge_map_like_arrays_enforce_limit_after_child_merges() {
     let merged = merge(
-        Node::Array(vec![Node::Object(
+        Node::array(vec![Node::Object(
             [("left".to_owned(), scalar("a"))].into(),
         )]),
-        Node::Array(vec![
+        Node::array(vec![
             Node::Undefined,
             Node::Object([("right".to_owned(), scalar("b"))].into()),
         ]),
@@ -702,7 +765,7 @@ fn merge_map_like_arrays_enforce_limit_after_child_merges() {
 fn merge_primitive_and_array_source_over_limit_throws_in_strict_mode() {
     let error = merge(
         scalar("root"),
-        Node::Array(vec![scalar("leaf")]),
+        Node::array(vec![scalar("leaf")]),
         &DecodeOptions::new()
             .with_list_limit(1)
             .with_throw_on_limit_exceeded(true),
@@ -773,7 +836,7 @@ fn merge_two_element_colliding_pairs_enforce_list_limit_and_conflict_marking() {
         &DecodeOptions::new().with_list_limit(2),
     )
     .unwrap();
-    assert_eq!(conflict, Node::ConflictArray(vec![target, scalar("tail")]));
+    assert_eq!(conflict, Node::conflict_array(vec![target, scalar("tail")]));
 
     // Primitive + primitive also enforces list_limit (U2).
     let prim_err = merge(
@@ -849,6 +912,147 @@ fn merge_conflict_lifecycle_and_overflow_precedence() {
     )
     .unwrap_err();
     assert!(err.is_list_limit_exceeded());
+}
+
+#[test]
+fn conflict_map_keeps_its_cursor_after_array_and_legacy_scalar_merges() {
+    let options = DecodeOptions::new();
+    let conflict = Node::ConflictObject {
+        entries: [
+            ("0".to_owned(), scalar("start")),
+            ("2".to_owned(), scalar("existing")),
+        ]
+        .into(),
+        max_index: 2,
+    };
+    let merged = merge(
+        conflict,
+        Node::conflict_array(vec![Node::Undefined, scalar("middle")]),
+        &options,
+    )
+    .unwrap();
+    let legacy = options.clone().with_strict_merge(false);
+    let merged = merge(merged, scalar("named"), &legacy).unwrap();
+    let merged = merge(
+        merged,
+        Node::Object([("extra".to_owned(), scalar("plain map"))].into()),
+        &options,
+    )
+    .unwrap();
+    assert_eq!(
+        merge(merged, scalar("tail"), &options).unwrap(),
+        Node::ConflictObject {
+            entries: [
+                ("0".to_owned(), scalar("start")),
+                ("2".to_owned(), scalar("existing")),
+                ("1".to_owned(), scalar("middle")),
+                ("named".to_owned(), boolean(true)),
+                ("extra".to_owned(), scalar("plain map")),
+                ("3".to_owned(), scalar("tail")),
+            ]
+            .into(),
+            max_index: 3,
+        }
+    );
+}
+
+#[test]
+fn legacy_merge_keeps_scalars_without_string_keys_as_array_members() {
+    let options = DecodeOptions::new().with_strict_merge(false);
+    let bytes = Node::scalar(Value::Bytes(vec![0x80]));
+    let entries = indexmap::IndexMap::from([("field".to_owned(), scalar("value"))]);
+    for target in [
+        Node::Object(entries.clone()),
+        Node::ConflictObject {
+            entries,
+            max_index: 2,
+        },
+    ] {
+        assert_eq!(
+            merge(target.clone(), bytes.clone(), &options).unwrap(),
+            Node::array(vec![target, bytes.clone()])
+        );
+    }
+}
+
+#[test]
+fn filling_a_conflict_list_hole_keeps_the_conflict_list_kind() {
+    let original = Node::Object([("field".to_owned(), scalar("value"))].into());
+    let target = Node::conflict_array(vec![original.clone(), Node::Undefined]);
+    let source = Node::array(vec![Node::Undefined, scalar("filled")]);
+    let options = DecodeOptions::new().with_list_limit(2);
+    assert_eq!(
+        merge(target, source, &options).unwrap(),
+        Node::conflict_array(vec![original, scalar("filled")])
+    );
+}
+
+#[test]
+fn merged_overflow_maps_keep_generated_indices_from_both_inputs() {
+    use std::collections::HashSet;
+
+    let first = MAX_SAFE_ARRAY_INDEX + 1;
+    let second = first + 1;
+    let options = DecodeOptions::new();
+    let left = Node::OverflowObject {
+        entries: [(first.to_string(), scalar("left"))].into(),
+        max_index: first,
+        generated_indices: Some(HashSet::from([first])),
+    };
+    let right = Node::OverflowObject {
+        entries: [(second.to_string(), scalar("right"))].into(),
+        max_index: second,
+        generated_indices: Some(HashSet::from([second])),
+    };
+    let merged = merge(left, right, &options).unwrap();
+    let shifted = merge(scalar("prefix"), merged, &options).unwrap();
+    assert_eq!(
+        shifted,
+        Node::OverflowObject {
+            entries: [
+                ("0".to_owned(), scalar("prefix")),
+                (second.to_string(), scalar("left")),
+                ((second + 1).to_string(), scalar("right")),
+            ]
+            .into(),
+            max_index: second + 1,
+            generated_indices: Some(HashSet::from([second, second + 1])),
+        }
+    );
+}
+
+#[test]
+fn overflow_at_the_last_u64_slot_returns_a_limit_error() {
+    use std::collections::HashSet;
+
+    let max = u64::MAX;
+    let options = DecodeOptions::new();
+    let full = Node::OverflowObject {
+        entries: [(max.to_string(), scalar("last"))].into(),
+        max_index: max,
+        generated_indices: Some(HashSet::from([max])),
+    };
+    let occupied = Node::OverflowObject {
+        entries: [
+            ((max - 1).to_string(), scalar("generated")),
+            (max.to_string(), scalar("explicit")),
+        ]
+        .into(),
+        max_index: max - 1,
+        generated_indices: Some(HashSet::from([max - 1])),
+    };
+    for overflow in [full, occupied] {
+        assert!(
+            merge(overflow.clone(), scalar("tail"), &options)
+                .unwrap_err()
+                .is_list_limit_exceeded()
+        );
+        assert!(
+            merge(scalar("prefix"), overflow, &options)
+                .unwrap_err()
+                .is_list_limit_exceeded()
+        );
+    }
 }
 
 #[test]
@@ -939,6 +1143,13 @@ fn merge_d9_overflow_occupied_key_append_then_shift_and_4301_digit_keys() {
     )
     .unwrap();
     let shifted_exp_append = merge(scalar("s"), ov_exp_append, &opts).unwrap();
+    let Node::OverflowObject { entries, .. } = &shifted_exp_append else {
+        panic!("expected an overflow object");
+    };
+    assert_eq!(
+        entries.keys().map(String::as_str).collect::<Vec<_>>(),
+        ["0", next2.as_str(), next1.as_str(), next3.as_str()]
+    );
     assert_eq!(
         shifted_exp_append,
         Node::OverflowObject {
@@ -1017,7 +1228,7 @@ fn merge_d9_overflow_occupied_key_append_then_shift_and_4301_digit_keys() {
 #[test]
 fn merge_sparse_arrays_keep_object_fallback_when_list_parsing_is_disabled() {
     let merged = merge(
-        Node::Array(vec![Node::Undefined]),
+        Node::array(vec![Node::Undefined]),
         scalar("value"),
         &DecodeOptions::new()
             .with_parse_lists(false)
@@ -1053,8 +1264,8 @@ fn merge_skips_falsy_primitive_sources_while_preserving_empty_containers() {
 
     // Empty arrays, objects, and byte slices are truthy in JS merge and must not be dropped.
     assert_eq!(
-        merge(target.clone(), Node::Array(Vec::new()), &opts).unwrap(),
-        Node::Array(vec![target.clone()])
+        merge(target.clone(), Node::array(Vec::new()), &opts).unwrap(),
+        Node::array(vec![target.clone()])
     );
     assert_eq!(
         merge(
@@ -1063,7 +1274,7 @@ fn merge_skips_falsy_primitive_sources_while_preserving_empty_containers() {
             &opts
         )
         .unwrap(),
-        Node::Array(vec![
+        Node::array(vec![
             target.clone(),
             Node::Object(indexmap::IndexMap::new()),
         ])
@@ -1075,7 +1286,7 @@ fn merge_skips_falsy_primitive_sources_while_preserving_empty_containers() {
             &opts
         )
         .unwrap(),
-        Node::Array(vec![target, Node::scalar(Value::Bytes(Vec::new()))])
+        Node::array(vec![target, Node::scalar(Value::Bytes(Vec::new()))])
     );
 }
 

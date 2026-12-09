@@ -17,10 +17,10 @@ pub(crate) enum Node {
     Undefined,
     /// A finalized scalar or already-materialized public value.
     Value(Value),
-    /// A dense list node.
-    Array(Vec<Node>),
+    /// A list node, possibly containing holes.
+    Array(ListItems),
     /// A list created by an object-first `strictMerge` conflict wrap.
-    ConflictArray(Vec<Node>),
+    ConflictArray(ListItems),
     /// An ordered object node.
     Object(IndexMap<String, Node>),
     /// A numeric-keyed object used once list growth has overflowed list rules.
@@ -42,6 +42,14 @@ pub(crate) enum Node {
 }
 
 impl Node {
+    pub(crate) fn array(items: Vec<Node>) -> Self {
+        Self::Array(ListItems::new(items))
+    }
+
+    pub(crate) fn conflict_array(items: Vec<Node>) -> Self {
+        Self::ConflictArray(ListItems::new(items))
+    }
+
     pub(crate) fn scalar(value: Value) -> Self {
         debug_assert!(value.is_scalar());
         Self::Value(value)
@@ -76,5 +84,67 @@ impl Node {
 
     pub(crate) fn is_container(&self) -> bool {
         self.is_map_like() || self.is_list_like()
+    }
+}
+
+/// Carries the occupied count across scalar appends once a list first reaches its limit.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ListItems {
+    items: Vec<Node>,
+    occupied: Option<usize>,
+}
+
+impl ListItems {
+    pub(crate) fn new(items: Vec<Node>) -> Self {
+        Self {
+            items,
+            occupied: None,
+        }
+    }
+
+    pub(crate) fn as_slice(&self) -> &[Node] {
+        &self.items
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.items.len()
+    }
+
+    pub(crate) fn into_vec(self) -> Vec<Node> {
+        self.items
+    }
+
+    pub(crate) fn occupied(&mut self) -> usize {
+        *self.occupied.get_or_insert_with(|| {
+            self.items
+                .iter()
+                .filter(|item| !item.is_undefined())
+                .count()
+        })
+    }
+
+    pub(crate) fn push(&mut self, item: Node) {
+        if let Some(occupied) = &mut self.occupied {
+            *occupied += usize::from(!item.is_undefined());
+        }
+        self.items.push(item);
+    }
+
+    pub(crate) fn place(&mut self, index: usize, item: Node) -> Node {
+        if index >= self.items.len() {
+            self.items.resize_with(index + 1, || Node::Undefined);
+        }
+        let present = usize::from(!item.is_undefined());
+        let previous = std::mem::replace(&mut self.items[index], item);
+        if let Some(occupied) = &mut self.occupied {
+            *occupied = *occupied - usize::from(!previous.is_undefined()) + present;
+        }
+        previous
+    }
+}
+
+impl PartialEq for ListItems {
+    fn eq(&self, other: &Self) -> bool {
+        self.items == other.items
     }
 }

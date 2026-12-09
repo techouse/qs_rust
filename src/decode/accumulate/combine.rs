@@ -59,7 +59,7 @@ pub(in crate::decode) fn combine_with_limit(
 
 fn flatten_for_combine(node: Node, output: &mut Vec<Node>) {
     match node {
-        Node::Array(items) | Node::ConflictArray(items) => output.extend(items),
+        Node::Array(items) | Node::ConflictArray(items) => output.extend(items.into_vec()),
         other => output.push(other),
     }
 }

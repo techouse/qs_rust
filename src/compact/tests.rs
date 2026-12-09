@@ -9,7 +9,7 @@ fn scalar(value: &str) -> Node {
 #[test]
 fn compact_collapses_sparse_arrays_when_sparse_lists_are_disabled() {
     let compacted = compact(
-        Node::Array(vec![
+        Node::array(vec![
             Node::Undefined,
             scalar("a"),
             Node::Undefined,
@@ -29,7 +29,7 @@ fn compact_collapses_sparse_arrays_when_sparse_lists_are_disabled() {
 #[test]
 fn compact_preserves_sparse_offsets_as_nulls_when_sparse_lists_are_enabled() {
     let compacted = compact(
-        Node::Array(vec![
+        Node::array(vec![
             Node::Undefined,
             scalar("a"),
             Node::Undefined,
@@ -56,7 +56,7 @@ fn compact_removes_undefined_entries_from_objects_and_nested_lists() {
                 ("a".to_owned(), Node::Undefined),
                 (
                     "b".to_owned(),
-                    Node::Array(vec![Node::Undefined, scalar("value")]),
+                    Node::array(vec![Node::Undefined, scalar("value")]),
                 ),
             ]
             .into(),
@@ -187,11 +187,54 @@ fn compact_invalidates_generated_provenance_for_removed_undefined_entries() {
 }
 
 #[test]
+fn compact_keeps_conflict_cursors_and_live_overflow_provenance() {
+    use std::collections::HashSet;
+
+    use crate::internal::overflow::MAX_SAFE_ARRAY_INDEX;
+
+    let conflict = Node::ConflictObject {
+        entries: [
+            ("0".to_owned(), scalar("keep")),
+            ("1".to_owned(), Node::Undefined),
+        ]
+        .into(),
+        max_index: 1,
+    };
+    assert_eq!(
+        compact(conflict, false),
+        Node::ConflictObject {
+            entries: [("0".to_owned(), scalar("keep"))].into(),
+            max_index: 1,
+        }
+    );
+
+    let removed = MAX_SAFE_ARRAY_INDEX + 1;
+    let live = removed + 1;
+    let overflow = Node::OverflowObject {
+        entries: [
+            (removed.to_string(), Node::Undefined),
+            (live.to_string(), scalar("keep")),
+        ]
+        .into(),
+        max_index: live,
+        generated_indices: Some(HashSet::from([removed, live])),
+    };
+    assert_eq!(
+        compact(overflow, false),
+        Node::OverflowObject {
+            entries: [(live.to_string(), scalar("keep"))].into(),
+            max_index: live,
+            generated_indices: Some(HashSet::from([live])),
+        }
+    );
+}
+
+#[test]
 fn node_conversion_helpers_cover_arrays_scalars_and_undefined_values() {
     assert_eq!(node_to_value(Node::Undefined), Value::Null);
 
     assert_eq!(
-        node_to_object(Node::Array(vec![scalar("a"), Node::Undefined])),
+        node_to_object(Node::array(vec![scalar("a"), Node::Undefined])),
         [
             ("0".to_owned(), Value::String("a".to_owned())),
             ("1".to_owned(), Value::Null),
