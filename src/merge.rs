@@ -493,7 +493,8 @@ fn setup_map_plus_map(target: Node, source: Node, frame: &mut MergeFrame<'_>) {
             _,
         ) => MapMode::Overflow {
             max_index: t_max,
-            generated_indices: prune_generated_indices(&target_entries, t_gen),
+            // Merging into an existing map only inserts entries or updates their values.
+            generated_indices: t_gen,
         },
         (
             _,

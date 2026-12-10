@@ -1047,6 +1047,54 @@ fn merged_overflow_maps_keep_generated_indices_from_both_inputs() {
 }
 
 #[test]
+fn plain_map_merges_preserve_generated_slots_and_explicit_keys() {
+    use std::collections::HashSet;
+
+    let base = MAX_SAFE_ARRAY_INDEX;
+    let options = DecodeOptions::new();
+    let target = Node::OverflowObject {
+        entries: [
+            (base.to_string(), scalar("canonical")),
+            ((base + 1).to_string(), scalar("explicit")),
+        ]
+        .into(),
+        max_index: base,
+        generated_indices: None,
+    };
+    let target = merge(target, scalar("generated"), &options).unwrap();
+    let target = merge(
+        target,
+        Node::Object([((base + 2).to_string(), scalar("merged"))].into()),
+        &options,
+    )
+    .unwrap();
+    let target = merge(
+        target,
+        Node::Object([((base + 3).to_string(), scalar("reserved"))].into()),
+        &options,
+    )
+    .unwrap();
+    assert_eq!(
+        merge(scalar("prefix"), target, &options).unwrap(),
+        Node::OverflowObject {
+            entries: [
+                ("0".to_owned(), scalar("prefix")),
+                ((base + 2).to_string(), scalar("canonical")),
+                ((base + 1).to_string(), scalar("explicit")),
+                (
+                    (base + 4).to_string(),
+                    Node::array(vec![scalar("generated"), scalar("merged")]),
+                ),
+                ((base + 3).to_string(), scalar("reserved")),
+            ]
+            .into(),
+            max_index: base + 4,
+            generated_indices: Some(HashSet::from([base + 2, base + 4])),
+        }
+    );
+}
+
+#[test]
 fn overflow_at_the_last_u64_slot_returns_a_limit_error() {
     use std::collections::HashSet;
 
