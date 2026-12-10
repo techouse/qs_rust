@@ -50,15 +50,15 @@ time = ["dep:time"]
 [dependencies]
 chrono = { version = "0.4.45", optional = true, default-features = true }
 indexmap = "2.14.0"
-regex = "1.13.1"
+regex = "1.13.2"
 thiserror = "2.0.17"
-serde = { version = "1.0.228", features = ["derive"], optional = true }
-serde_json = { version = "1.0.150", optional = true, features = ["preserve_order"] }
+serde = { version = "1.0.230", features = ["derive"], optional = true }
+serde_json = { version = "1.0.157", optional = true, features = ["preserve_order"] }
 time = { version = "0.3.44", optional = true, features = ["formatting"] }
 
 [dev-dependencies]
-parking_lot = "0.12"
-proptest = "1.11.0"
+parking_lot = "0.13"
+proptest = "1.12.0"
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = { version = "1.0.150", features = ["preserve_order"] }
 
