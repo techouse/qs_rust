@@ -92,8 +92,8 @@ fn scan_part_metadata(text: &str, literal_bracket_equals: Option<bool>) -> PartM
     };
     let needs_repartition = split_pos != plain_split;
     let key_end = split_pos.unwrap_or(bytes.len());
-    let has_bracket_suffix_assignment =
-        split_pos.is_some() && key_ends_with_empty_brackets(&bytes[..key_end]);
+    // `[]` belongs to the key, so it is looked for at the split point, with or without a value
+    let has_bracket_suffix_assignment = key_ends_with_empty_brackets(&bytes[..key_end]);
     if split_pos.is_none() {
         value_has_escape_or_plus = false;
         value_has_numeric_entity_candidate = false;

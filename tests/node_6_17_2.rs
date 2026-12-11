@@ -3,7 +3,7 @@
 //! Every expectation was recorded from `qs@6.17.2` itself, so none of these tests needs Node at
 //! run time. The Node-backed parity suites cover the same ground against the installed fixture.
 
-use qs_rust::{Charset, DecodeOptions, Delimiter, Value, decode};
+use qs_rust::{Charset, DecodeOptions, Delimiter, Duplicates, Value, decode};
 use serde_json::{Value as Json, json};
 
 fn to_json(value: &Value) -> Json {
@@ -132,5 +132,32 @@ mod key_value_split {
         assert_decodes("a=%FF%5b+x", &options, json!({ "a": "%FF[ x" }));
         assert_decodes("a%5Bb%5D%zz=1", &options, json!({ "a": { "b": "1" } }));
         assert_decodes("%5B%zz%5D=1", &options, json!({ "%zz": "1" }));
+    }
+}
+
+mod empty_bracket_keys {
+    use super::*;
+
+    #[test]
+    fn a_bracket_key_without_a_value_combines_whatever_duplicates_says() {
+        for duplicates in [Duplicates::First, Duplicates::Last] {
+            let options = DecodeOptions::new().with_duplicates(duplicates);
+            assert_decodes("b[]=1&b[]", &options, json!({ "b": ["1", ""] }));
+            assert_decodes("[]=1&[]", &options, json!({ "0": "1", "1": "" }));
+            assert_decodes("b%5B%5D=1&b%5B%5D", &options, json!({ "b": ["1", ""] }));
+            assert_decodes("b[]&b[]=1", &options, json!({ "b": ["", "1"] }));
+        }
+        let strict_null = DecodeOptions::new()
+            .with_duplicates(Duplicates::First)
+            .with_strict_null_handling(true);
+        assert_decodes("b[]=1&b[]", &strict_null, json!({ "b": ["1", null] }));
+    }
+
+    #[test]
+    fn plain_keys_still_honour_duplicates() {
+        let options = DecodeOptions::new().with_duplicates(Duplicates::First);
+        assert_decodes("a=1&a", &options, json!({ "a": "1" }));
+        let options = DecodeOptions::new().with_duplicates(Duplicates::Last);
+        assert_decodes("a=1&a", &options, json!({ "a": "" }));
     }
 }
