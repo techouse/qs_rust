@@ -373,8 +373,8 @@ assert_eq!(
 
 ### Numbers
 
-`Value::F64` is written like JavaScript `String(x)`: the shortest digits that round-trip, plain notation from `1e-6`
-up to `1e21`, otherwise a lower-case exponent with a sign, and no trailing `.0`. `-0.0` becomes `0`, and `NaN` and
+`Value::F64` is written like JavaScript `String(x)`: the shortest digits that round-trip, plain notation when
+`1e-6 <= |x| < 1e21`, otherwise a lower-case exponent with a sign, and no trailing `.0`. `-0.0` becomes `0`, and `NaN` and
 infinities become `NaN`, `Infinity` and `-Infinity`. With the `serde` feature, an `f32` keeps its own shortest digits
 (`0.1f32` is `0.1`), and float map keys are formatted the same way.
 

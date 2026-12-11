@@ -233,8 +233,14 @@ impl ser::Serializer for ValueSerializer {
 
     fn serialize_f32(self, value: f32) -> Result<Self::Ok, Self::Error> {
         // Keep the f32's own shortest digits (0.1f32 stays 0.1) rather than its widened f64 value
-        // (0.10000000149011612). Non-finite values still fail in serialize_f64.
-        self.serialize_f64(format_f32(value).parse().unwrap_or(f64::from(value)))
+        // (0.10000000149011612). Zeros (keeping -0.0's sign) and non-finite values widen exactly;
+        // non-finite values still fail in serialize_f64.
+        let widened = if value == 0.0 || !value.is_finite() {
+            f64::from(value)
+        } else {
+            format_f32(value).parse().unwrap_or(f64::from(value))
+        };
+        self.serialize_f64(widened)
     }
 
     fn serialize_f64(self, value: f64) -> Result<Self::Ok, Self::Error> {

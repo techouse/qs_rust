@@ -132,4 +132,15 @@ fn serde_keeps_f32_digits_and_formats_float_keys() {
         qs_rust::to_string(&tied, &options).unwrap(),
         "a[1.0039062]=1.0039062"
     );
+
+    // Negative zero keeps its sign in the Value, as it does for f64.
+    for value in [
+        qs_rust::to_value(&-0.0_f32).unwrap(),
+        qs_rust::to_value(&-0.0_f64).unwrap(),
+    ] {
+        match value {
+            Value::F64(number) => assert!(number == 0.0 && number.is_sign_negative()),
+            other => panic!("expected Value::F64, got {other:?}"),
+        }
+    }
 }
