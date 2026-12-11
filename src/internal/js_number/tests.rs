@@ -46,6 +46,8 @@ fn picks_the_closest_of_several_shortest_candidates() {
         (0x4306_9118_a28b_975a, "793998059991787.2"),
         (0x42d2_57d1_ef6e_4828, "80673574336800.62"),
         (0x431a_1adf_4e4a_68b9, "1836973947001390.2"),
+        // 2^-44: the closest 16-digit decimal does not round-trip, so `{:e}`'s candidate stays.
+        (0x3d30_0000_0000_0000, "5.684341886080802e-14"),
     ];
     for (bits, expected) in cases {
         assert_eq!(format_f64(f64::from_bits(*bits)), *expected);
@@ -61,6 +63,10 @@ fn formats_f32_with_its_own_shortest_digits() {
         (3.402_823_5e38, "3.4028235e+38"),
         (1e-7, "1e-7"),
         (1.5e-6, "0.0000015"),
+        // A tie between two shortest candidates goes to the even one.
+        (f32::from_bits(0x3f80_8000), "1.0039062"),
+        // 2^87: the closest 8-digit decimal does not round-trip.
+        (1.547_425_1e26, "1.5474251e+26"),
         (-0.0, "0"),
         (f32::NAN, "NaN"),
         (f32::NEG_INFINITY, "-Infinity"),

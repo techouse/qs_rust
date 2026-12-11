@@ -5,7 +5,7 @@
 
 ### Upgrade Notes (`2.0.0` → `2.0.1`)
 
-- **Float output:** numbers from `1e21` up and below `1e-6` now use JavaScript's exponent form (`1e+21`, `1e-7`), and a few 16–17 digit values change in their last digit to match JavaScript. Encode a `Value::String` yourself if you need Rust's `Display` form.
+* **Float output:** numbers from `1e21` up and below `1e-6` now use JavaScript's exponent form (`1e+21`, `1e-7`), and a few 16–17 digit values change in their last digit to match JavaScript. Encode a `Value::String` yourself if you need Rust's `Display` form.
 
 ## 2.0.0
 
