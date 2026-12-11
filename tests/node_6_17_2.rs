@@ -161,3 +161,52 @@ mod empty_bracket_keys {
         assert_decodes("a=1&a", &options, json!({ "a": "" }));
     }
 }
+
+mod dot_escape_duplicates {
+    use super::*;
+
+    fn dots() -> DecodeOptions {
+        DecodeOptions::new().with_decode_dot_in_keys(true)
+    }
+
+    #[test]
+    fn keys_that_differ_only_in_the_hex_case_of_a_decoded_dot_escape_are_one_key() {
+        for (duplicates, expected) in [(Duplicates::Last, "y"), (Duplicates::First, "x")] {
+            assert_decodes(
+                "a%252eb=x&a%252Eb=y",
+                &dots().with_duplicates(duplicates),
+                json!({ "a.b": expected }),
+            );
+        }
+        assert_decodes(
+            "a%252eb&a%252Eb=y",
+            &dots().with_duplicates(Duplicates::Last),
+            json!({ "a.b": "y" }),
+        );
+        assert_decodes(
+            "a.b%252ec=x&a.b%252Ec=y",
+            &dots().with_duplicates(Duplicates::Last),
+            json!({ "a": { "b.c": "y" } }),
+        );
+        assert_decodes(
+            "a%2eb[c]=x&a%2Eb[c]=y",
+            &dots().with_duplicates(Duplicates::First),
+            json!({ "a": { "b": { "c": "x" } } }),
+        );
+    }
+
+    #[test]
+    fn combining_duplicates_sees_both_spellings_too() {
+        assert_decodes("a%252eb=x&a%252Eb=y", &dots(), json!({ "a.b": ["x", "y"] }));
+    }
+
+    #[test]
+    fn without_decode_dot_in_keys_the_spellings_stay_separate_keys() {
+        let options = DecodeOptions::new().with_allow_dots(true);
+        assert_decodes(
+            "a%252eb=x&a%252Eb=y",
+            &options,
+            json!({ "a%2eb": "x", "a%2Eb": "y" }),
+        );
+    }
+}

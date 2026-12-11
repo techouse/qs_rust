@@ -99,6 +99,7 @@ pub(in crate::decode) fn process_scanned_part_default_accumulator(
     } else {
         raw_key.to_owned()
     };
+    let decoded_key = single_spelling_for_dot_escapes(decoded_key, options);
     if decoded_key.is_empty() {
         return Ok(());
     }
@@ -345,6 +346,7 @@ fn process_scanned_part_default_with_mode(
     } else {
         raw_key.to_owned()
     };
+    let decoded_key = single_spelling_for_dot_escapes(decoded_key, options);
     if decoded_key.is_empty() {
         return Ok(());
     }
@@ -452,6 +454,7 @@ pub(in crate::decode) fn process_scanned_part_custom(
 
     let (raw_key, raw_value) = part.raw_parts();
     let decoded_key = decode_component(raw_key, effective_charset, DecodeKind::Key, options);
+    let decoded_key = single_spelling_for_dot_escapes(decoded_key, options);
     if decoded_key.is_empty() {
         return Ok(());
     }
@@ -481,6 +484,16 @@ pub(in crate::decode) fn process_scanned_part_custom(
     }
 
     Ok(())
+}
+
+/// With `decode_dot_in_keys`, `%2e` and `%2E` in a decoded key spell the same dot, so they are
+/// the same key for `duplicates`; give them one spelling, as Node `qs` does.
+fn single_spelling_for_dot_escapes(key: String, options: &DecodeOptions) -> String {
+    if options.decode_dot_in_keys && key.contains("%2e") {
+        key.replace("%2e", "%2E")
+    } else {
+        key
+    }
 }
 
 fn validate_incoming_comma_limit(
