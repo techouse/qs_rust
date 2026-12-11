@@ -1,5 +1,6 @@
 //! Scalar formatting and percent-encoding helpers for encode.
 
+use crate::internal::js_number::format_f64;
 use crate::options::{Charset, EncodeOptions, EncodeToken, Format};
 use crate::temporal::TemporalValue;
 use crate::value::Value;
@@ -217,7 +218,7 @@ pub(super) fn plain_scalar_text(value: &Value, options: &EncodeOptions) -> Optio
         Value::Bool(boolean) => Some(boolean.to_string()),
         Value::I64(number) => Some(number.to_string()),
         Value::U64(number) => Some(number.to_string()),
-        Value::F64(number) => Some(number.to_string()),
+        Value::F64(number) => Some(format_f64(*number)),
         Value::String(text) => Some(text.clone()),
         Value::Temporal(temporal) => plain_temporal_text(temporal, options),
         Value::Bytes(bytes) => Some(decode_bytes(bytes, options.charset)),
