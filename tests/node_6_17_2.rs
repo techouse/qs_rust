@@ -3,7 +3,7 @@
 //! Every expectation was recorded from `qs@6.17.2` itself, so none of these tests needs Node at
 //! run time. The Node-backed parity suites cover the same ground against the installed fixture.
 
-use qs_rust::{Charset, DecodeOptions, Value, decode};
+use qs_rust::{Charset, DecodeOptions, Delimiter, Value, decode};
 use serde_json::{Value as Json, json};
 
 fn to_json(value: &Value) -> Json {
@@ -62,5 +62,75 @@ mod malformed_escapes {
     fn latin1_decoding_keeps_decoding_the_escapes_it_can() {
         let options = DecodeOptions::new().with_charset(Charset::Iso88591);
         assert_decodes("a=%20%zz%E9", &options, json!({ "a": " %zzé" }));
+    }
+}
+
+mod key_value_split {
+    use super::*;
+
+    #[test]
+    fn encoded_brackets_after_the_first_equals_stay_in_the_value() {
+        let options = DecodeOptions::new();
+        assert_decodes("q=%5B1%5D=2", &options, json!({ "q": "[1]=2" }));
+        assert_decodes(
+            "role=guest%5Bx%5Dy%5D=z",
+            &options,
+            json!({ "role": "guest[x]y]=z" }),
+        );
+        assert_decodes(
+            "role=guest%5D=admin",
+            &options,
+            json!({ "role": "guest]=admin" }),
+        );
+        assert_decodes("q=x%5B%5D=1", &options, json!({ "q": "x[]=1" }));
+        assert_decodes(
+            "next=/search?filter%5Bname%5D=x",
+            &options,
+            json!({ "next": "/search?filter[name]=x" }),
+        );
+        assert_decodes(
+            "a=%5Bx%5D=1&b=%5By%5D=2",
+            &options,
+            json!({ "a": "[x]=1", "b": "[y]=2" }),
+        );
+    }
+
+    #[test]
+    fn a_bracket_group_that_opens_before_the_first_equals_ends_the_key_at_its_close() {
+        let options = DecodeOptions::new();
+        assert_decodes("a[>=]=23", &options, json!({ "a": { ">=": "23" } }));
+        assert_decodes("a%5B>=%5D=23", &options, json!({ "a": { ">=": "23" } }));
+        assert_decodes("a[<=>]==23", &options, json!({ "a": { "<=>": "=23" } }));
+        assert_decodes("a[==]=23", &options, json!({ "a": { "==": "23" } }));
+        assert_decodes("a[b=c]=d", &options, json!({ "a": { "b=c": "d" } }));
+        assert_decodes("a%5Bb=c%5D=d", &options, json!({ "a": { "b=c": "d" } }));
+        assert_decodes("a[b]=c]=d", &options, json!({ "a": { "b": "c]=d" } }));
+        assert_decodes("a[b]=c[d]=e", &options, json!({ "a": { "b": "c[d]=e" } }));
+    }
+
+    #[test]
+    fn a_literal_bracket_equals_after_the_first_equals_still_moves_the_split() {
+        let options = DecodeOptions::new();
+        assert_decodes("a=b]=c", &options, json!({ "a=b]": "c" }));
+        assert_decodes("a=b[c]=d", &options, json!({ "a=b": { "c": "d" } }));
+        assert_decodes("a=%5Bx]=1", &options, json!({ "a=": { "x": "1" } }));
+    }
+
+    #[test]
+    fn a_delimiter_that_matches_an_encoded_bracket_splits_there() {
+        let options = DecodeOptions::new().with_delimiter(Delimiter::String("[".to_owned()));
+        assert_decodes("a%5Bk=v]=w", &options, json!({ "a": "", "k=v]": "w" }));
+        assert_decodes("a=1%5Bb=2", &options, json!({ "a": "1", "b": "2" }));
+        let options = DecodeOptions::new().with_delimiter(Delimiter::String("]".to_owned()));
+        assert_decodes("a=1%5Db=2", &options, json!({ "a": "1", "b": "2" }));
+    }
+
+    #[test]
+    fn a_failed_decode_still_turns_encoded_brackets_into_brackets() {
+        let options = DecodeOptions::new();
+        assert_decodes("a=%5Bx%5D%zz", &options, json!({ "a": "[x]%zz" }));
+        assert_decodes("a=%FF%5b+x", &options, json!({ "a": "%FF[ x" }));
+        assert_decodes("a%5Bb%5D%zz=1", &options, json!({ "a": { "b": "1" } }));
+        assert_decodes("%5B%zz%5D=1", &options, json!({ "%zz": "1" }));
     }
 }

@@ -104,12 +104,37 @@ fn decode_scalar_latin1(value: &str) -> String {
     if changed { output } else { value.to_owned() }
 }
 
+/// The text Node `qs` keeps when `decodeURIComponent` rejects a component.
+///
+/// `qs` turns `%5B` and `%5D` into brackets before it splits the query, and `+` into a space
+/// when it decodes, so those two edits survive a failed decode.
 fn replace_plus_with_space(value: &str) -> String {
-    if value.contains('+') {
-        value.replace('+', " ")
-    } else {
-        value.to_owned()
+    let bytes = value.as_bytes();
+    let mut output = String::with_capacity(value.len());
+    let mut start = 0usize;
+    let mut index = 0usize;
+    while index < bytes.len() {
+        let replacement = match bytes[index] {
+            b'+' => Some((1, ' ')),
+            b'%' if index + 2 < bytes.len() && bytes[index + 1] == b'5' => match bytes[index + 2] {
+                b'B' | b'b' => Some((3, '[')),
+                b'D' | b'd' => Some((3, ']')),
+                _ => None,
+            },
+            _ => None,
+        };
+        match replacement {
+            Some((width, character)) => {
+                output.push_str(&value[start..index]);
+                output.push(character);
+                index += width;
+                start = index;
+            }
+            None => index += 1,
+        }
     }
+    output.push_str(&value[start..]);
+    output
 }
 
 pub(super) fn decode_component(

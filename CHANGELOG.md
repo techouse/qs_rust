@@ -1,72 +1,311 @@
-## Unreleased
+//! Metadata extraction for raw query parts.
 
-* [FIX] leave a value (or key) with a malformed `%` escape undecoded, as `decodeURIComponent` does in Node `qs`: `a=%20%` now decodes to `%20%` instead of ` %`; only `+` still becomes a space
+use crate::options::Charset;
 
-## 2.0.1
+/// Scans one raw part and decides where its key ends.
+///
+/// Node `qs` ends the key at the first `=`, except that a bracket group opened before that `=`
+/// may contain it (`a[>=]=23`): then the key ends at the first `]=` (or `%5D=`) instead. Node
+/// also keeps a literal `]=` after the first `=` as the end of the key (`a=b]=c` is `a=b]` and
+/// `c`), but not an encoded `%5D=` (`q=%5B1%5D=2` is `q` and `[1]=2`). `literal_bracket_equals`
+/// overrides the literal check when the caller split a normalized copy of the input.
+fn scan_part_metadata(text: &str, literal_bracket_equals: Option<bool>) -> PartMetadata {
+    let bytes = text.as_bytes();
+    let mut plain_split = None;
+    let mut structured_split = None;
+    let mut open_bracket_before_equals = false;
+    let mut has_literal_bracket_equals = false;
+    let mut key_has_escape_or_plus = false;
+    let mut key_has_percent = false;
+    let mut key_has_open_bracket = false;
+    let mut key_has_dot = false;
+    let mut value_has_escape_or_plus = false;
+    let mut value_has_numeric_entity_candidate = false;
+    let mut value_comma_count = 0usize;
+    let mut scanning_value = false;
+    let mut index = 0usize;
 
-* [FIX] write `Value::F64` like JavaScript `String(x)`, as Node `qs` does: `1e21` as `1e+21` instead of `1000000000000000000000`, `1e-7` as `1e-7` instead of `0.0000001`, `-0.0` as `0`, and infinities as `Infinity`/`-Infinity`; when several shortest digit strings round-trip, the one closest to the exact value is used, as in JavaScript
-* [FIX] keep an `f32`'s own shortest digits in the `serde` bridge (`0.1f32` encodes as `0.1`, not `0.10000000149011612`), and format `f32`/`f64` map keys like JavaScript
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if scanning_value {
+            match byte {
+                b',' => value_comma_count += 1,
+                b'+' | b'%' => value_has_escape_or_plus = true,
+                _ => {}
+            }
+            if !value_has_numeric_entity_candidate
+                && byte_starts_numeric_entity_candidate(bytes, index)
+            {
+                value_has_numeric_entity_candidate = true;
+            }
+        } else {
+            match byte {
+                b'+' => key_has_escape_or_plus = true,
+                b'%' => {
+                    key_has_escape_or_plus = true;
+                    key_has_percent = true;
+                }
+                b'[' => {
+                    key_has_open_bracket = true;
+                    open_bracket_before_equals = true;
+                }
+                b'.' => key_has_dot = true,
+                b'=' => {
+                    plain_split = Some(index);
+                    scanning_value = true;
+                }
+                _ => {}
+            }
+            if byte == b'%'
+                && index + 3 <= bytes.len()
+                && ascii_case_insensitive_eq_bytes(&bytes[index..index + 3], b"%5B")
+            {
+                open_bracket_before_equals = true;
+            }
+        }
 
-### Upgrade Notes (`2.0.0` → `2.0.1`)
+        if byte == b']' && index + 1 < bytes.len() && bytes[index + 1] == b'=' {
+            has_literal_bracket_equals = true;
+            if structured_split.is_none() {
+                structured_split = Some(index + 1);
+            }
+        } else if structured_split.is_none()
+            && byte == b'%'
+            && index + 4 <= bytes.len()
+            && ascii_case_insensitive_eq_bytes(&bytes[index..index + 3], b"%5D")
+            && bytes[index + 3] == b'='
+        {
+            structured_split = Some(index + 3);
+        }
 
-* **Float output:** numbers from `1e21` up and below `1e-6` now use JavaScript's exponent form (`1e+21`, `1e-7`), and a few 16–17 digit values change in their last digit to match JavaScript. Encode a `Value::String` yourself if you need Rust's `Display` form.
+        index += 1;
+    }
 
-## 2.0.0
+    let has_literal_bracket_equals = literal_bracket_equals.unwrap_or(has_literal_bracket_equals);
+    let split_pos = match (plain_split, structured_split) {
+        (Some(plain), Some(structured))
+            if structured > plain && (open_bracket_before_equals || has_literal_bracket_equals) =>
+        {
+            Some(structured)
+        }
+        (plain, _) => plain,
+    };
+    let needs_repartition = split_pos != plain_split;
+    let key_end = split_pos.unwrap_or(bytes.len());
+    let has_bracket_suffix_assignment =
+        split_pos.is_some() && key_ends_with_empty_brackets(&bytes[..key_end]);
+    if split_pos.is_none() {
+        value_has_escape_or_plus = false;
+        value_has_numeric_entity_candidate = false;
+        value_comma_count = 0;
+    } else if needs_repartition {
+        let key_bytes = &bytes[..key_end];
+        key_has_escape_or_plus = false;
+        key_has_percent = false;
+        key_has_open_bracket = false;
+        key_has_dot = false;
+        for byte in key_bytes {
+            match *byte {
+                b'+' => key_has_escape_or_plus = true,
+                b'%' => {
+                    key_has_escape_or_plus = true;
+                    key_has_percent = true;
+                }
+                b'[' => key_has_open_bracket = true,
+                b'.' => key_has_dot = true,
+                _ => {}
+            }
+        }
 
-* [BREAKING] add `Format::Whatwg` and mark five extensible public enums `#[non_exhaustive]`: `Format`, `ListFormat`, `Duplicates`, `SortMode`, and `TemporalValue` (alongside the already `#[non_exhaustive]` `DecodeError`, `EncodeError`, and `TemporalValueError`); keep `Charset`, `DecodeKind`, `Delimiter`, `WhitelistSelector`, `EncodeFilter`, `FilterResult`, `EncodeToken`, and `Value` intentionally exhaustive
-* [FEAT] add `Format::Whatwg` for WHATWG `application/x-www-form-urlencoded` (`URLSearchParams`-compatible UTF-8 percent-encoding: spaces as `+`, `A-Za-z0-9-._*` unencoded, and `~`, `(`, `)` percent-encoded; Latin-1 follows `qs_rust`'s byte-encoding convention)
-* [FIX] align decode and encode behavior with Node `qs` `6.17.1`, including `strict_merge` conflict tracking across repeated object/scalar collisions, 2-element colliding-pair `list_limit` enforcement, falsy primitive merge-source skipping, sparse `Undefined` hole preservation in scalar-first merges and empty-bracket combines, `depth = 0` single-wrapping-bracket stripping, `allow_dots` depth-0 dot normalization and stray `]` clamping, case-insensitive `%2e`/`%2E` handling in `decode_dot_in_keys`, and preservation of flat keys after root overflow
-* [FIX] cap canonical numeric bracket, overflow, and conflict indices at `9_007_199_254_740_991` (`2^53 - 1`) with checked `u64` arithmetic, lazy generated-index provenance, and occupied-key skipping across consecutive appends and scalar-first shifts (Decision D9)
-* [FIX] decode astral numeric entities (`0x10000..=0x10FFFF`) with bounded ASCII decimal parsing while keeping out-of-range (`> 0x10FFFF`) and surrogate entities literal (Decision D4)
-* [FIX] align `qs` `6.17.1` encoding details for `Format::Rfc1738` / `Format::Whatwg`, empty-list key formatting, comma-list null compaction, and Latin-1 percent-encoding
-* [CHORE] pin Node `qs` comparison fixture to `6.17.1`, add `compile_fail` doctests for all five newly `#[non_exhaustive]` enums verified on stable and MSRV `1.88`, and expand parity, WPT, D9 boundary, and regression suites
-* [DOCS] document `qs` `6.17.1` parity, canonical D9 index rules, `#[non_exhaustive]` enum policy, soft comma-overflow scoping, `Format::Whatwg` UTF-8 vs Latin-1 rules, and bracket-grammar parser-differential guidance
+        value_has_escape_or_plus = false;
+        value_has_numeric_entity_candidate = false;
+        value_comma_count = 0;
+        for (offset, byte) in bytes[key_end + 1..].iter().enumerate() {
+            match *byte {
+                b',' => value_comma_count += 1,
+                b'+' | b'%' => value_has_escape_or_plus = true,
+                _ => {}
+            }
+            if !value_has_numeric_entity_candidate
+                && byte_starts_numeric_entity_candidate(bytes, key_end + 1 + offset)
+            {
+                value_has_numeric_entity_candidate = true;
+            }
+        }
+    }
+    let is_charset_sentinel = ascii_case_insensitive_eq_bytes(&bytes[..key_end], b"utf8");
+    let sentinel_charset = if is_charset_sentinel {
+        charset_sentinel(text)
+    } else {
+        None
+    };
 
-### Migration Guide (`1.x` → `2.0.0`)
+    PartMetadata {
+        split_pos,
+        has_bracket_suffix_assignment,
+        is_charset_sentinel,
+        sentinel_charset,
+        key_has_escape_or_plus,
+        key_has_percent,
+        key_has_open_bracket,
+        key_has_dot,
+        value_has_escape_or_plus,
+        value_has_numeric_entity_candidate,
+        value_comma_count,
+    }
+}
 
-* **Exhaustive `match` expressions on `Format`, `ListFormat`, `Duplicates`, `SortMode`, and `TemporalValue`:** Add a catch-all arm (`_ => ...`), and handle `Format::Whatwg` wherever formats are dispatched.
-* **Irrefutable single-variant `TemporalValue` destructuring:** Because `TemporalValue` is now `#[non_exhaustive]`, `let TemporalValue::DateTime(dt) = value;` fails with `E0005`; switch to `let Some(dt) = value.as_datetime() else { ... };` (since `as_datetime()` returns `Option<&DateTimeValue>`) or a `match` with a wildcard arm.
+fn key_ends_with_empty_brackets(key_bytes: &[u8]) -> bool {
+    let before_close = if let Some(rest) = key_bytes.strip_suffix(b"]") {
+        rest
+    } else if key_bytes.len() >= 3
+        && ascii_case_insensitive_eq_bytes(&key_bytes[key_bytes.len() - 3..], b"%5D")
+    {
+        &key_bytes[..key_bytes.len() - 3]
+    } else {
+        return false;
+    };
 
-## 1.0.5
+    before_close.ends_with(b"[")
+        || (before_close.len() >= 3
+            && ascii_case_insensitive_eq_bytes(&before_close[before_close.len() - 3..], b"%5B"))
+}
 
-* [FIX] enforce strict `list_limit` checks on each `[]=` comma group before splitting or invoking custom value decoders, closing the bracket-key bypass while preserving non-throwing behavior
-* [FIX] apply `encode_dot_in_keys` to top-level primitive-valued keys, preserving literal dots through round trips and function filters
-* [CHORE] expand Node `qs` 6.16.0 parity coverage for strict comma-group boundaries and top-level dotted keys
-* [DOCS] update the Node semantic baseline to 6.16.0 and clarify strict inner comma-group limits
+pub(in crate::decode) fn byte_starts_numeric_entity_candidate(bytes: &[u8], index: usize) -> bool {
+    match bytes[index] {
+        b'&' => index + 1 < bytes.len() && bytes[index + 1] == b'#',
+        b'#' => true,
+        b'%' if index + 2 < bytes.len() => {
+            matches!(
+                decode_percent_triplet(bytes[index], bytes[index + 1], bytes[index + 2]),
+                Some(b'&' | b'#')
+            )
+        }
+        _ => false,
+    }
+}
 
-## 1.0.4
+fn decode_percent_triplet(prefix: u8, hi: u8, lo: u8) -> Option<u8> {
+    if prefix != b'%' {
+        return None;
+    }
 
-* [FIX] align cumulative `list_limit` handling with Node `qs` 6.15.3 across duplicate keys, comma values, bracket notation, mixed scalar/index/append paths, sparse lists, and nested merges, including strict `DecodeError::ListLimitExceeded` errors and numeric-key overflow fallback
-* [FIX] count comma groups assigned through `a[]=` as one outer list element and preserve Node-compatible custom-decoder invocation order for immediate and cumulative limit failures
-* [FIX] preserve overflow-object metadata and numeric indices through later scalar, array, object, sparse, and nested merges
-* [CHORE] update the Node comparison fixture to `qs` 6.15.3 and expand parity coverage for mixed list growth, all 18 upstream unbalanced-bracket cases, and valid astral-character boundaries
-* [DOCS] document the `qs` 6.15.3 semantic baseline and cumulative list-limit behavior across README, rustdoc, divergence and comparison docs, and `skills/qs-rust/SKILL.md`
-* [CHORE] streamline overflow merges by queueing array-source entries directly, preserving order and undefined filtering without an intermediate `IndexMap`
+    Some((hex_value(hi)? << 4) | hex_value(lo)?)
+}
 
-## 1.0.3
+pub(super) fn charset_sentinel(part: &str) -> Option<Charset> {
+    if ascii_case_insensitive_eq(part, Charset::UTF8_SENTINEL) {
+        return Some(Charset::Utf8);
+    }
+    if ascii_case_insensitive_eq(part, Charset::ISO_SENTINEL) {
+        return Some(Charset::Iso88591);
+    }
+    None
+}
 
-* [FEAT] add `DecodeOptions::with_strict_merge` / `strict_merge` for Node `qs` `strictMerge` parity, defaulting to modern object/scalar array wrapping while supporting the legacy scalar-key merge mode
-* [FIX] align decode duplicate handling with Node `qs` by combining bracket-array assignments under `Duplicates::First` and `Duplicates::Last` while preserving normal duplicate behavior for plain keys
-* [FIX] align decode key parsing with Node `qs` 6.15.2, including depth-zero dot normalization, unterminated and nested bracket groups, literal bracket text, trailing text after closed brackets, and encoded-bracket cases
-* [FIX] align stringify behavior with Node `qs` 6.15.2 for charset-sentinel delimiters, strict-null RFC1738 key-only formatting, and comma-array null handling
-* [CHORE] update the Node comparison fixture to `qs` 6.15.2 and expand Node-backed parse/stringify parity coverage for the upstream 6.15.0-6.15.2 changes
-* [DOCS] document the `qs` 6.15.2 semantic baseline, pnpm-based comparison fixture setup, bracket duplicate behavior, and `strict_merge` legacy-mode decode output
+fn ascii_case_insensitive_eq(left: &str, right: &str) -> bool {
+    left.len() == right.len()
+        && left
+            .bytes()
+            .zip(right.bytes())
+            .all(|(l, r)| l.eq_ignore_ascii_case(&r))
+}
 
-## 1.0.2
+pub(in crate::decode) fn ascii_case_insensitive_eq_bytes(left: &[u8], right: &[u8]) -> bool {
+    left.len() == right.len()
+        && left
+            .iter()
+            .zip(right.iter())
+            .all(|(l, r)| l.eq_ignore_ascii_case(r))
+}
 
-* [CHORE] update `rand` from 0.9.2 to 0.9.4
-* [CHORE] bump `indexmap` from 2.13.1 to 2.14.0
-* [CHORE] bump Node `qs` from 6.15.0 to 6.15.1 in
+pub(in crate::decode) fn contains_ascii_case_insensitive_bytes(
+    haystack: &[u8],
+    needle: &[u8],
+) -> bool {
+    haystack
+        .windows(needle.len())
+        .any(|window| ascii_case_insensitive_eq_bytes(window, needle))
+}
 
-## 1.0.1
+pub(in crate::decode) fn hex_value(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
 
-* [FIX] remove `serde` temporal helper warnings by cfg-gating imports that are only needed when `chrono` or `time` support is enabled
-* [CHORE] expand decode, encode, temporal, and public-surface regression coverage, including WPT URL-encoded compatibility cases and broader internal helper tests
-* [CHORE] move inline unit tests into dedicated `tests.rs` modules to keep production modules smaller and test coverage easier to maintain
-* [CHORE] improve CI and release verification by deriving the MSRV from `Cargo.toml`, adding an aggregate required job, pinning the `dtolnay/rust-toolchain` action, and hardening package-list validation
-* [CHORE] update dependencies and packaging metadata, including `codecov-action` v6, `indexmap` 2.13.1, removal of the unused `encoding_rs` dependency, and excluding `.codacy.yml` from the published crate
-* [CHORE] refresh repository metadata and local tooling support with README badge/license cleanup, Codacy test-file exclusions, and macOS-specific ignore rules
+#[derive(Clone, Copy, Debug)]
+struct PartMetadata {
+    split_pos: Option<usize>,
+    has_bracket_suffix_assignment: bool,
+    is_charset_sentinel: bool,
+    sentinel_charset: Option<Charset>,
+    key_has_escape_or_plus: bool,
+    key_has_percent: bool,
+    key_has_open_bracket: bool,
+    key_has_dot: bool,
+    value_has_escape_or_plus: bool,
+    value_has_numeric_entity_candidate: bool,
+    value_comma_count: usize,
+}
 
-## 1.0.0
+/// A scanned raw query part plus the metadata needed by the decode pipeline.
+#[derive(Clone, Copy, Debug)]
+pub(in crate::decode) struct ScannedPart<'a> {
+    pub(in crate::decode) text: &'a str,
+    pub(in crate::decode) split_pos: Option<usize>,
+    pub(in crate::decode) has_bracket_suffix_assignment: bool,
+    pub(in crate::decode) is_charset_sentinel: bool,
+    pub(in crate::decode) sentinel_charset: Option<Charset>,
+    pub(in crate::decode) key_has_escape_or_plus: bool,
+    pub(in crate::decode) key_has_percent: bool,
+    pub(in crate::decode) key_has_open_bracket: bool,
+    pub(in crate::decode) key_has_dot: bool,
+    pub(in crate::decode) value_has_escape_or_plus: bool,
+    pub(in crate::decode) value_has_numeric_entity_candidate: bool,
+    pub(in crate::decode) value_comma_count: usize,
+}
 
-Initial stable release.
+impl<'a> ScannedPart<'a> {
+    pub(in crate::decode) fn new(text: &'a str) -> Self {
+        let metadata = scan_part_metadata(text, None);
+        Self::from_metadata(text, metadata)
+    }
+
+    /// Like [`Self::new`], for a part split from a bracket-normalized copy of the input:
+    /// `literal_bracket_equals` says whether the same part of the raw input holds a literal `]=`.
+    pub(in crate::decode) fn with_literal_bracket_equals(
+        text: &'a str,
+        literal_bracket_equals: bool,
+    ) -> Self {
+        let metadata = scan_part_metadata(text, Some(literal_bracket_equals));
+        Self::from_metadata(text, metadata)
+    }
+
+    fn from_metadata(text: &'a str, metadata: PartMetadata) -> Self {
+        Self {
+            text,
+            split_pos: metadata.split_pos,
+            has_bracket_suffix_assignment: metadata.has_bracket_suffix_assignment,
+            is_charset_sentinel: metadata.is_charset_sentinel,
+            sentinel_charset: metadata.sentinel_charset,
+            key_has_escape_or_plus: metadata.key_has_escape_or_plus,
+            key_has_percent: metadata.key_has_percent,
+            key_has_open_bracket: metadata.key_has_open_bracket,
+            key_has_dot: metadata.key_has_dot,
+            value_has_escape_or_plus: metadata.value_has_escape_or_plus,
+            value_has_numeric_entity_candidate: metadata.value_has_numeric_entity_candidate,
+            value_comma_count: metadata.value_comma_count,
+        }
+    }
+
+    pub(in crate::decode) fn raw_parts(self) -> (&'a str, Option<&'a str>) {
+        match self.split_pos {
+            Some(pos) => (&self.text[..pos], Some(&self.text[pos + 1..])),
+            None => (self.text, None),
+        }
+    }
+}

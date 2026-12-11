@@ -676,23 +676,25 @@ fn v6_17_1_u6_u7_u12_u17_u18_u20_u21_u24_regressions() {
             .get("a=b"),
         Some(&obj(vec![("c", s("d"))]))
     );
+    // Node `qs` 6.17.2: an encoded `%5D=` after the first `=` no longer ends the key unless a
+    // bracket group opened before that `=`.
     assert_eq!(
         decode("q=%5B1%5D=2", &DecodeOptions::new())
             .unwrap()
-            .get("q="),
-        Some(&Value::Array(vec![s("2")]))
+            .get("q"),
+        Some(&s("[1]=2"))
     );
     assert_eq!(
         decode("role=guest%5Bx%5Dy%5D=z", &DecodeOptions::new())
             .unwrap()
-            .get("role=guest"),
-        Some(&obj(vec![("x", s("z"))]))
+            .get("role"),
+        Some(&s("guest[x]y]=z"))
     );
     assert_eq!(
         decode("role=guest%5D=admin", &DecodeOptions::new())
             .unwrap()
-            .get("role=guest]"),
-        Some(&s("admin"))
+            .get("role"),
+        Some(&s("guest]=admin"))
     );
     assert_eq!(
         decode("a[]=b,c&a[]=d", &DecodeOptions::new().with_comma(true))

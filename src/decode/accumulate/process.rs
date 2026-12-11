@@ -60,6 +60,25 @@ pub(in crate::decode) fn process_query_part_custom(
     )
 }
 
+pub(in crate::decode) fn process_scanned_part_default(
+    part: ScannedPart<'_>,
+    effective_charset: Charset,
+    options: &DecodeOptions,
+    values: &mut FlatValues,
+    token_count: &mut usize,
+    has_any_structured_syntax: &mut bool,
+) -> Result<(), DecodeError> {
+    process_scanned_part_default_with_mode(
+        part,
+        effective_charset,
+        options,
+        values,
+        token_count,
+        has_any_structured_syntax,
+        DefaultStorageMode::ForceParsed,
+    )
+}
+
 pub(in crate::decode) fn process_scanned_part_default_accumulator(
     part: ScannedPart<'_>,
     effective_charset: Charset,
