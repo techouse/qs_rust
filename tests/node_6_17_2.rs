@@ -210,3 +210,29 @@ mod dot_escape_duplicates {
         );
     }
 }
+
+mod charset_sentinel {
+    use super::*;
+
+    #[test]
+    fn the_sentinels_match_in_either_hex_case() {
+        let options = DecodeOptions::new()
+            .with_charset_sentinel(true)
+            .with_charset(Charset::Iso88591);
+        for sentinel in ["utf8=%e2%9c%93", "utf8=%E2%9C%93"] {
+            assert_decodes(
+                &format!("{sentinel}&a=%C3%B8"),
+                &options,
+                json!({ "a": "ø" }),
+            );
+        }
+        let options = DecodeOptions::new().with_charset_sentinel(true);
+        for sentinel in ["utf8=%26%2310003%3b", "utf8=%26%2310003%3B"] {
+            assert_decodes(
+                &format!("{sentinel}&a=%C3%B8"),
+                &options,
+                json!({ "a": "Ã¸" }),
+            );
+        }
+    }
+}
