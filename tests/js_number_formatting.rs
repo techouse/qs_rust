@@ -112,4 +112,24 @@ fn serde_keeps_f32_digits_and_formats_float_keys() {
         qs_rust::to_string(&nested, &options).unwrap(),
         "a[1e+21]=2&a[100000000000000000000]=0.5"
     );
+
+    // 1.00390625 (bits 0x3f80_8000) lies halfway between 1.0039062 and 1.0039063; like the key formatter, a value
+    // takes the even one (Rust's `Display` writes 1.0039063).
+    struct TiedF32;
+    impl serde::Serialize for TiedF32 {
+        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            use serde::ser::SerializeMap;
+            let mut map = serializer.serialize_map(Some(1))?;
+            let tie = f32::from_bits(0x3f80_8000);
+            map.serialize_entry(&tie, &tie)?;
+            map.end()
+        }
+    }
+
+    let mut tied: BTreeMap<&str, TiedF32> = BTreeMap::new();
+    tied.insert("a", TiedF32);
+    assert_eq!(
+        qs_rust::to_string(&tied, &options).unwrap(),
+        "a[1.0039062]=1.0039062"
+    );
 }
