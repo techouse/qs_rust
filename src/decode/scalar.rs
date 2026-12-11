@@ -47,9 +47,11 @@ fn decode_scalar_utf8(value: &str) -> String {
                     index += 3;
                     continue;
                 }
-                output.push(bytes[index]);
-                index += 1;
+                // Like `decodeURIComponent`, a `%` that does not start a full escape makes
+                // the whole value undecoded (only `+` still becomes a space).
+                return replace_plus_with_space(value);
             }
+            b'%' => return replace_plus_with_space(value),
             byte => {
                 output.push(byte);
                 index += 1;

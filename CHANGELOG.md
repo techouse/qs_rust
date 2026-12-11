@@ -1,3 +1,7 @@
+## Unreleased
+
+* [FIX] leave a value (or key) with a malformed `%` escape undecoded, as `decodeURIComponent` does in Node `qs`: `a=%20%` now decodes to `%20%` instead of ` %`; only `+` still becomes a space
+
 ## 2.0.1
 
 * [FIX] write `Value::F64` like JavaScript `String(x)`, as Node `qs` does: `1e21` as `1e+21` instead of `1000000000000000000000`, `1e-7` as `1e-7` instead of `0.0000001`, `-0.0` as `0`, and infinities as `Infinity`/`-Infinity`; when several shortest digit strings round-trip, the one closest to the exact value is used, as in JavaScript
