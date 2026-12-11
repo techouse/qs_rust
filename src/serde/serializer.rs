@@ -6,6 +6,7 @@ use ::serde::ser::{
     SerializeTupleStruct, SerializeTupleVariant,
 };
 
+use crate::internal::js_number::{format_f32, format_f64};
 use crate::temporal::TemporalValue;
 use crate::value::{Object, Value};
 
@@ -231,7 +232,9 @@ impl ser::Serializer for ValueSerializer {
     }
 
     fn serialize_f32(self, value: f32) -> Result<Self::Ok, Self::Error> {
-        self.serialize_f64(f64::from(value))
+        // Keep the f32's own shortest digits (0.1f32 stays 0.1) rather than its widened f64 value
+        // (0.10000000149011612). Non-finite values still fail in serialize_f64.
+        self.serialize_f64(value.to_string().parse().unwrap_or(f64::from(value)))
     }
 
     fn serialize_f64(self, value: f64) -> Result<Self::Ok, Self::Error> {
@@ -604,11 +607,11 @@ impl ser::Serializer for MapKeySerializer {
     }
 
     fn serialize_f32(self, value: f32) -> Result<Self::Ok, Self::Error> {
-        Ok(value.to_string())
+        Ok(format_f32(value))
     }
 
     fn serialize_f64(self, value: f64) -> Result<Self::Ok, Self::Error> {
-        Ok(value.to_string())
+        Ok(format_f64(value))
     }
 
     fn serialize_char(self, value: char) -> Result<Self::Ok, Self::Error> {

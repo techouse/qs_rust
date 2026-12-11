@@ -371,6 +371,31 @@ assert_eq!(
 );
 ```
 
+### Numbers
+
+`Value::F64` is written like JavaScript `String(x)`: the shortest digits that round-trip, plain notation from `1e-7`
+up to `1e21`, otherwise a lower-case exponent with a sign, and no trailing `.0`. `-0.0` becomes `0`, and `NaN` and
+infinities become `NaN`, `Infinity` and `-Infinity`. With the `serde` feature, an `f32` keeps its own shortest digits
+(`0.1f32` is `0.1`), and float map keys are formatted the same way.
+
+```rust
+use qs_rust::{encode, EncodeOptions, Value};
+
+let numbers = Value::Object(
+    [
+        ("a".to_owned(), Value::F64(1e20)),
+        ("b".to_owned(), Value::F64(1e21)),
+        ("c".to_owned(), Value::F64(1e-7)),
+        ("d".to_owned(), Value::F64(2.0)),
+    ]
+    .into(),
+);
+assert_eq!(
+    encode(&numbers, &EncodeOptions::new().with_encode(false)).unwrap(),
+    "a=100000000000000000000&b=1e+21&c=1e-7&d=2"
+);
+```
+
 ### List Formats
 
 ```rust

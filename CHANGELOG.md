@@ -1,3 +1,12 @@
+## 2.0.1
+
+* [FIX] write `Value::F64` like JavaScript `String(x)`, as Node `qs` does: `1e21` as `1e+21` instead of `1000000000000000000000`, `1e-7` as `1e-7` instead of `0.0000001`, `-0.0` as `0`, and infinities as `Infinity`/`-Infinity`; when several shortest digit strings round-trip, the one closest to the exact value is used, as in JavaScript
+* [FIX] keep an `f32`'s own shortest digits in the `serde` bridge (`0.1f32` encodes as `0.1`, not `0.10000000149011612`), and format `f32`/`f64` map keys like JavaScript
+
+### Upgrade Notes (`2.0.0` → `2.0.1`)
+
+- **Float output:** numbers from `1e21` up and below `1e-6` now use JavaScript's exponent form (`1e+21`, `1e-7`), and a few 16–17 digit values change in their last digit to match JavaScript. Encode a `Value::String` yourself if you need Rust's `Display` form.
+
 ## 2.0.0
 
 * [BREAKING] add `Format::Whatwg` and mark five extensible public enums `#[non_exhaustive]`: `Format`, `ListFormat`, `Duplicates`, `SortMode`, and `TemporalValue` (alongside the already `#[non_exhaustive]` `DecodeError`, `EncodeError`, and `TemporalValueError`); keep `Charset`, `DecodeKind`, `Delimiter`, `WhitelistSelector`, `EncodeFilter`, `FilterResult`, `EncodeToken`, and `Value` intentionally exhaustive
