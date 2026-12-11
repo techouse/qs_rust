@@ -183,19 +183,27 @@ fn wpt_url_default_encode_mode_stays_in_rfc3986_space_mode() {
 }
 
 #[test]
-fn d4_out_of_range_numeric_entities_stay_literal_in_iso88591_mode() {
+fn numeric_entities_past_the_code_point_range_are_replacement_characters_in_iso88591_mode() {
+    // Decision A (Node `qs` 6.17.2) supersedes D4's "stay literal", and keeps D4's bounded digit
+    // parsing: a 4,300-digit entity is read in linear time and ends as U+FFFD.
     let options = DecodeOptions::new()
         .with_charset(Charset::Iso88591)
         .with_interpret_numeric_entities(true);
     let huge_digits = format!("1{}", "0".repeat(4300));
-    let huge = format!("&#{huge_digits};");
-    let query = format!("a=%26%231114112%3B&b=%26%23{huge_digits}%3B");
+    let query = format!("a=%26%231114112%3B&b=%26%23{huge_digits}%3B&c=%26%2355357%3B");
     let decoded = decode(&query, &options).unwrap();
     assert_eq!(
         decoded.get("a"),
-        Some(&Value::String("&#1114112;".to_owned()))
+        Some(&Value::String("\u{FFFD}".to_owned()))
     );
-    assert_eq!(decoded.get("b"), Some(&Value::String(huge)));
+    assert_eq!(
+        decoded.get("b"),
+        Some(&Value::String("\u{FFFD}".to_owned()))
+    );
+    assert_eq!(
+        decoded.get("c"),
+        Some(&Value::String("\u{FFFD}".to_owned()))
+    );
 }
 
 #[test]

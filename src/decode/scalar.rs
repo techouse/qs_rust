@@ -165,51 +165,82 @@ pub(super) fn interpret_numeric_entities_in_node(node: Node) -> Node {
     }
 }
 
+/// The code point written for a numeric entity that is not a character.
+const REPLACEMENT: char = '\u{FFFD}';
+
+/// Reads `&#<digits>;` (or `&#x<hex digits>;`) at `index` and returns its value and the index
+/// after the `;`. The value saturates just above `char::MAX`, so a very long digit run is
+/// read in linear time without overflow and still compares as out of range.
+fn parse_numeric_entity(bytes: &[u8], index: usize) -> Option<(u32, usize)> {
+    if bytes.get(index) != Some(&b'&') || bytes.get(index + 1) != Some(&b'#') {
+        return None;
+    }
+    let mut scan = index + 2;
+    let radix = if matches!(bytes.get(scan), Some(b'x' | b'X')) {
+        scan += 1;
+        16
+    } else {
+        10
+    };
+    let first_digit = scan;
+    let mut value = 0u32;
+    while let Some(digit) = bytes
+        .get(scan)
+        .and_then(|byte| char::from(*byte).to_digit(radix))
+    {
+        value = value
+            .saturating_mul(radix)
+            .saturating_add(digit)
+            .min(u32::from(char::MAX) + 1);
+        scan += 1;
+    }
+    (scan > first_digit && bytes.get(scan) == Some(&b';')).then_some((value, scan + 1))
+}
+
+/// Decodes `&#N;` entities the way Node `qs` does for `interpretNumericEntities`:
+///
+/// - a value above U+10FFFF, or a surrogate half with no partner, is U+FFFD;
+/// - a high surrogate entity directly followed by a low surrogate entity is one code point
+///   (older ISO-8859-1 output wrote an astral character as two entities);
+/// - hexadecimal `&#xN;` is read as well, with the same rules.
 pub(super) fn interpret_numeric_entities(input: &str) -> String {
     if !input.contains("&#") {
         return input.to_owned();
     }
 
-    let chars: Vec<char> = input.chars().collect();
+    let bytes = input.as_bytes();
     let mut output = String::with_capacity(input.len());
+    let mut copied = 0usize;
     let mut index = 0usize;
 
-    while index < chars.len() {
-        if chars[index] == '&' && index + 2 < chars.len() && chars[index + 1] == '#' {
-            let mut scan = index + 2;
-            let mut hex = false;
-            if scan < chars.len() && (chars[scan] == 'x' || chars[scan] == 'X') {
-                hex = true;
-                scan += 1;
-            }
-            let start_digits = scan;
-            while scan < chars.len()
-                && if hex {
-                    chars[scan].is_ascii_hexdigit()
-                } else {
-                    chars[scan].is_ascii_digit()
-                }
-            {
-                scan += 1;
-            }
-            if scan < chars.len() && chars[scan] == ';' && scan > start_digits {
-                let digits: String = chars[start_digits..scan].iter().collect();
-                let value = if hex {
-                    u32::from_str_radix(&digits, 16).ok()
-                } else {
-                    digits.parse::<u32>().ok()
-                };
-                if let Some(codepoint) = value.and_then(char::from_u32) {
-                    output.push(codepoint);
-                    index = scan + 1;
-                    continue;
-                }
-            }
-        }
+    while index < bytes.len() {
+        let Some((value, mut end)) = parse_numeric_entity(bytes, index) else {
+            index += 1;
+            continue;
+        };
 
-        output.push(chars[index]);
-        index += 1;
+        let decoded = if (0xD800..=0xDFFF).contains(&value) {
+            let low = (value <= 0xDBFF)
+                .then(|| parse_numeric_entity(bytes, end))
+                .flatten()
+                .filter(|(next, _)| (0xDC00..=0xDFFF).contains(next));
+            match low {
+                Some((next, next_end)) => {
+                    end = next_end;
+                    char::from_u32(0x1_0000 + ((value - 0xD800) << 10) + (next - 0xDC00))
+                }
+                None => None,
+            }
+        } else {
+            char::from_u32(value)
+        };
+
+        output.push_str(&input[copied..index]);
+        output.push(decoded.unwrap_or(REPLACEMENT));
+        index = end;
+        copied = end;
     }
 
+    output.push_str(&input[copied..]);
     output
 }

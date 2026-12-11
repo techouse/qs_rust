@@ -236,3 +236,156 @@ mod charset_sentinel {
         }
     }
 }
+
+mod numeric_entities {
+    use super::*;
+
+    fn entities() -> DecodeOptions {
+        DecodeOptions::new()
+            .with_charset(Charset::Iso88591)
+            .with_interpret_numeric_entities(true)
+    }
+
+    #[test]
+    fn an_entity_above_the_code_point_range_is_the_replacement_character() {
+        for entity in [
+            "%26%231114112%3B",
+            "%26%231114172%3B",
+            "%26%234294967356%3B",
+            "%26%2399999999999999999999%3B",
+        ] {
+            assert_decodes(
+                &format!("foo={entity}"),
+                &entities(),
+                json!({ "foo": "\u{FFFD}" }),
+            );
+        }
+    }
+
+    #[test]
+    fn a_very_long_digit_run_is_one_replacement_character() {
+        let digits = "9".repeat(5000);
+        assert_decodes(
+            &format!("foo=a%26%23{digits}%3Bb"),
+            &entities(),
+            json!({ "foo": "a\u{FFFD}b" }),
+        );
+    }
+
+    #[test]
+    fn the_astral_range_still_decodes() {
+        assert_decodes(
+            "a=%26%2365536%3B&b=%26%23128512%3B&c=%26%231114111%3B&d=%26%2365535%3B",
+            &entities(),
+            json!({ "a": "\u{10000}", "b": "😀", "c": "\u{10FFFF}", "d": "\u{FFFF}" }),
+        );
+    }
+
+    #[test]
+    fn a_lone_surrogate_half_is_the_replacement_character() {
+        let options = entities();
+        for entity in [
+            "%26%2355296%3B",
+            "%26%2356319%3B",
+            "%26%2356320%3B",
+            "%26%2357343%3B",
+        ] {
+            assert_decodes(&format!("x={entity}"), &options, json!({ "x": "\u{FFFD}" }));
+        }
+        assert_decodes("x=a%26%2355357%3Bz", &options, json!({ "x": "a\u{FFFD}z" }));
+        assert_decodes(
+            "x=%26%2356832%3B%26%2355357%3B",
+            &options,
+            json!({ "x": "\u{FFFD}\u{FFFD}" }),
+        );
+        assert_decodes(
+            "x=%26%2356320%3B%26%2356320%3B",
+            &options,
+            json!({ "x": "\u{FFFD}\u{FFFD}" }),
+        );
+        assert_decodes(
+            "x=%26%2355357%3B%26%2355357%3B%26%2356832%3B",
+            &options,
+            json!({ "x": "\u{FFFD}😀" }),
+        );
+        assert_decodes(
+            "x=%26%2355357%3B%26%2356832%3B%26%2356832%3B",
+            &options,
+            json!({ "x": "😀\u{FFFD}" }),
+        );
+        assert_decodes(
+            "x=%26%2355357%3B%26%2365%3B",
+            &options,
+            json!({ "x": "\u{FFFD}A" }),
+        );
+        assert_decodes(
+            "x=%26%2355357%3B%26%2356832%3B%26%2365%3B",
+            &options,
+            json!({ "x": "😀A" }),
+        );
+    }
+
+    #[test]
+    fn halves_in_separate_comma_separated_values_do_not_pair() {
+        assert_decodes(
+            "x=%26%2355357%3B,%26%2356832%3B",
+            &entities().with_comma(true),
+            json!({ "x": ["\u{FFFD}", "\u{FFFD}"] }),
+        );
+    }
+
+    #[test]
+    fn a_surrogate_pair_of_entities_decodes_wherever_it_appears() {
+        let options = entities();
+        assert_decodes(
+            "foo=%26%2355357%3B%26%2356832%3B%26%2355357%3B%26%2356832%3B",
+            &options,
+            json!({ "foo": "😀😀" }),
+        );
+        assert_decodes(
+            "foo=%26%2355357%3B%26%2356832%3Bx",
+            &options,
+            json!({ "foo": "😀x" }),
+        );
+        assert_decodes(
+            "foo=x%26%2355357%3B%26%2356832%3B",
+            &options,
+            json!({ "foo": "x😀" }),
+        );
+        assert_decodes(
+            "foo=a%26%2355357%3B%26%2356832%3Bb%26%2355296%3B%26%2357343%3Bc",
+            &options,
+            json!({ "foo": "a😀b\u{103FF}c" }),
+        );
+        assert_decodes(
+            "x=%26%2356319%3B%26%2356320%3B",
+            &options,
+            json!({ "x": "\u{10FC00}" }),
+        );
+        assert_decodes(
+            "foo=%26%2355357%3B%26%2356832%3B,%26%2355357%3B%26%2356832%3B",
+            &options.with_comma(true),
+            json!({ "foo": ["😀", "😀"] }),
+        );
+    }
+
+    #[test]
+    fn the_sentinel_that_selects_iso_8859_1_enables_the_same_rules() {
+        assert_decodes(
+            "utf8=%26%2310003%3B&x=%26%2355296%3B",
+            &DecodeOptions::new()
+                .with_charset_sentinel(true)
+                .with_interpret_numeric_entities(true),
+            json!({ "x": "\u{FFFD}" }),
+        );
+    }
+
+    #[test]
+    fn utf_8_still_leaves_entities_alone() {
+        assert_decodes(
+            "foo=%26%2355357%3B%26%231114112%3B",
+            &DecodeOptions::new().with_interpret_numeric_entities(true),
+            json!({ "foo": "&#55357;&#1114112;" }),
+        );
+    }
+}
