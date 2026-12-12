@@ -12,6 +12,20 @@ Aligns decode with Node `qs` `6.17.2`.
 * [FIX] append an overflow object to a list, or to another overflow object, by spreading its values (`a=x&a=b,c,d` with `comma` and `list_limit = 2` is `x`, `b`, `c`, `d`)
 * [FIX] place a plain value at index `0` of an overflow object and shift the rest only when the object already holds index `0`: `a=y&a[20]=x` past `list_limit` keeps `x` at `20`
 * [FIX] count the elements of a sparse list, not its length, against `list_limit` when a plain value joins it (`a=s&a[1]=x` with `list_limit = 2` is the list `s`, `x`, not an overflow object, and no longer fails under `throw_on_limit_exceeded`), and wrap an object that follows a plain value in the same `strict_merge` conflict list as the reverse order
+* [FIX] **(wire change)** encode each element of a `ListFormat::Comma` list on its own and join them with a literal `,`: `a=b,c` instead of `a=b%2Cc`, in every format and charset and whether or not `encode_values_only` is set; a comma inside an element is still `%2C`, and the key is still encoded. A custom `EncodeTokenEncoder` now sees each element as an `EncodeToken::Value` instead of one joined `EncodeToken::TextValue`
+* [FIX] tell a comma list that holds one `null` (`a=` or, with `strict_null_handling`, `a`) from one that holds one empty string (always `a=`)
+* [FIX] **(wire change, `Charset::Iso88591` only)** encode Latin-1 like Node does, with JavaScript's `escape`: `*`, `@` and `/` are written literally, `~`, `(` and `)` are always escaped (including `(` and `)` under `Format::Rfc1738`), and a space is `+` for `Rfc1738`/`Whatwg`. Code points outside Latin-1 are still one numeric entity each
+* [FIX] apply the `Rfc1738`/`Whatwg` space rule to text that is not encoded (`encode = false`, or keys under `encode_values_only`): a `%20` in it is written as `+`, as in Node
+* [FIX] keep the dot of an empty key segment with `allow_dots` (`{"a": {"": 1}}` is `a.=1`, not `a=1`)
+
+### Upgrade Notes (`2.0.1` → next release)
+
+* **Comma lists on the wire:** `ListFormat::Comma` output changes from `a=b%2Cc` to `a=b,c`. This fixes the round trip: with `with_comma(true)`, `a=b,c` decodes to the list `["b", "c"]`, while the old `a=b%2Cc` decoded to the single string `"b,c"`. A consumer that compares, signs or splits the encoded string itself needs the new form. There is no switch to restore the old output; encode each element yourself and join with `%2C` if you need it. `comma_round_trip`, `strict_null_handling`, `skip_nulls`, `encode_values_only`, `Format` and `Charset` all apply to each element as before.
+* **Custom encoders with comma lists:** an `EncodeTokenEncoder` is called once per element with `EncodeToken::Value` and no longer receives the joined list as `EncodeToken::TextValue`. The joined text is not passed to the encoder again.
+* **Latin-1 output:** only `Charset::Iso88591` output changes, and only for `*`, `@`, `/`, `~`, `(` and `)`; every form decodes to the same text.
+* **Numeric entities:** with `interpret_numeric_entities`, an entity above `U+10FFFF` or naming a lone surrogate half now decodes to `U+FFFD` instead of staying as literal text, and two entities that form a surrogate pair decode to one character.
+* **Merging and `list_limit`:** values such as `''`, `0`, `false` and `null` now take part in merges, and an object that outgrew `list_limit` keeps its indices instead of being shifted. Query strings that mix a plain key with bracket keys of the same name (`a=x&a[b]=y`) are the ones most likely to decode differently; the result matches Node `qs` `6.17.2`.
+* **Malformed `%` escapes:** a value with a malformed escape is left as written (`%20%` stays `%20%`) instead of being half decoded.
 
 ## 2.0.1
 

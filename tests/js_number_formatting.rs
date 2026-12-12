@@ -66,7 +66,7 @@ fn encodes_comma_lists_of_floats_like_qs() {
     );
     assert_eq!(
         encode(&data, &comma).unwrap(),
-        "a=100000000000000000000%2C1e-7%2C2.5"
+        "a=100000000000000000000,1e-7,2.5"
     );
 }
 

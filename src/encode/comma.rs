@@ -7,8 +7,7 @@ use crate::value::Value;
 use super::filter::{EncodeInput, apply_filter_result};
 use super::scalar::{
     encode_string_or_raw, encoded_scalar_text, filter_prefix, finalize_empty_list_key,
-    finalize_key_only_fragment, finalize_key_path, joined_text_value, plain_string_for_comma,
-    scalar_is_null_like,
+    finalize_key_only_fragment, finalize_key_path, plain_string_for_comma, scalar_is_null_like,
 };
 use super::{array_child_path, comma_array_indices};
 
@@ -19,14 +18,16 @@ pub(super) fn encode_comma_array(
 ) -> Vec<String> {
     let mut elements = Vec::new();
     let mut encoded_elements = Vec::new();
+    let mut only_null = false;
+    let mut dropped_null = false;
     for item in items {
         if scalar_is_null_like(item, options) && options.comma_compact_nulls {
+            dropped_null = true;
             continue;
         }
         let plain = plain_string_for_comma(item, options);
-        if options.encode_values_only {
-            encoded_elements.push(encode_comma_value_item(item, &plain, options));
-        }
+        encoded_elements.push(encode_comma_value_item(item, &plain, options));
+        only_null = items.len() == 1 && scalar_is_null_like(item, options);
         elements.push(plain);
     }
 
@@ -46,8 +47,9 @@ pub(super) fn encode_comma_array(
         path.clone()
     };
     let key = finalize_key_path(key_path.materialize(), options);
-    let joined = elements.join(",");
-    if joined.is_empty() {
+    // A list holding one null is a null value; one holding `""` is the empty string (6.17.2).
+    // Compacting nulls away from a list that ends up empty keeps it a null value.
+    if only_null || (dropped_null && encoded_elements.iter().all(String::is_empty)) {
         if options.skip_nulls {
             return Vec::new();
         }
@@ -57,11 +59,8 @@ pub(super) fn encode_comma_array(
         return vec![format!("{key}=")];
     }
 
-    let value = if options.encode_values_only {
-        encoded_elements.join(",")
-    } else {
-        encode_string_or_raw(&joined_text_value(&joined, options), options)
-    };
+    // Each element is encoded on its own and the separator is a literal comma.
+    let value = encoded_elements.join(",");
     vec![format!("{key}={value}")]
 }
 
@@ -82,6 +81,8 @@ pub(super) fn encode_comma_array_controlled(
     let mut kept_items = 0usize;
     let mut elements = Vec::new();
     let mut encoded_elements = Vec::new();
+    let mut only_null = false;
+    let mut dropped_null = false;
 
     for index in indices {
         let Some(item) = items.get(index) else {
@@ -97,13 +98,13 @@ pub(super) fn encode_comma_array_controlled(
 
         kept_items += 1;
         if scalar_is_null_like(value, options) && options.comma_compact_nulls {
+            dropped_null = true;
             continue;
         }
 
         let plain = plain_string_for_comma(value, options);
-        if options.encode_values_only {
-            encoded_elements.push(encode_comma_value_item(value, &plain, options));
-        }
+        encoded_elements.push(encode_comma_value_item(value, &plain, options));
+        only_null = kept_items == 1 && scalar_is_null_like(value, options);
         elements.push(plain);
     }
 
@@ -121,8 +122,9 @@ pub(super) fn encode_comma_array_controlled(
         path.clone()
     };
     let key = finalize_key_path(key_path.materialize(), options);
-    let joined = elements.join(",");
-    if joined.is_empty() {
+    // A list holding one null is a null value; one holding `""` is the empty string (6.17.2).
+    // Compacting nulls away from a list that ends up empty keeps it a null value.
+    if only_null || (dropped_null && encoded_elements.iter().all(String::is_empty)) {
         if options.skip_nulls {
             return Vec::new();
         }
@@ -132,11 +134,8 @@ pub(super) fn encode_comma_array_controlled(
         return vec![format!("{key}=")];
     }
 
-    let value = if options.encode_values_only {
-        encoded_elements.join(",")
-    } else {
-        encode_string_or_raw(&joined_text_value(&joined, options), options)
-    };
+    // Each element is encoded on its own and the separator is a literal comma.
+    let value = encoded_elements.join(",");
     vec![format!("{key}={value}")]
 }
 

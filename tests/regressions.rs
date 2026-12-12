@@ -439,7 +439,7 @@ fn python_thread_safety_regression_shares_immutable_options_across_threads() {
                     );
 
                     let encoded = encode(&value, &encode_options).unwrap();
-                    assert_eq!(encoded, "letters=a%2Cb&user.name=alice");
+                    assert_eq!(encoded, "letters=a,b&user.name=alice");
                 }
             });
         }

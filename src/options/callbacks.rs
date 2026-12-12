@@ -66,7 +66,8 @@ pub enum EncodeToken<'a> {
     Key(&'a str),
     /// A normal value from the dynamic [`Value`] tree.
     Value(&'a Value),
-    /// An already-stringified value token, used for joined comma-list values.
+    /// An already-stringified value token, such as a serialized temporal value. A comma list passes
+    /// each of its elements as its own [`EncodeToken::Value`] and joins the results.
     TextValue(&'a str),
 }
 

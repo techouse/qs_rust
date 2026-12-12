@@ -647,7 +647,7 @@ The callback-free convenience layer is also part of the public encode surface:
 
 ### Custom Decode, Filter, Sort, and Encode Hooks
 
-`EncodeTokenEncoder` receives explicit `EncodeToken::{Key, Value, TextValue}` variants so Rust callers can distinguish key-path tokens from normal values and joined comma-list text.
+`EncodeTokenEncoder` receives explicit `EncodeToken::{Key, Value, TextValue}` variants so Rust callers can distinguish key-path tokens from normal values and already-stringified text such as serialized temporal values. With `ListFormat::Comma` the encoder sees each list element as its own `EncodeToken::Value`, and the elements are joined with a literal comma.
 
 ```rust
 use qs_rust::{

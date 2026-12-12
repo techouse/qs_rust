@@ -247,3 +247,29 @@ fn encode_values_only_comma_lists_apply_temporal_text_per_element() {
         vec!["at=wrapped:2024-01-02T03:04:05Z,wrapped:2024-01-02T03:04:05Z".to_owned(),]
     );
 }
+
+#[test]
+fn temporal_values_in_nested_comma_lists_use_the_serializer() {
+    // Node `qs` 6.17.2 serializes the Dates inside a nested array the same way as the Dates at the
+    // top of the list, then encodes each element and joins them with a literal comma.
+    let value = Value::Object(
+        [(
+            "at".to_owned(),
+            Value::Array(vec![
+                Value::Array(vec![temporal_value(), Value::String("p q".to_owned())]),
+                temporal_value(),
+            ]),
+        )]
+        .into(),
+    );
+    let options = EncodeOptions::new()
+        .with_list_format(ListFormat::Comma)
+        .with_temporal_serializer(Some(TemporalSerializer::new(|_value| {
+            Some("when it was".to_owned())
+        })));
+
+    assert_eq!(
+        encode(&value, &options).unwrap(),
+        "at=when%20it%20was%2Cp%20q,when%20it%20was"
+    );
+}

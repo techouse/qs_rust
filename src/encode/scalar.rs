@@ -54,23 +54,12 @@ pub(super) fn filter_prefix(key: &str, options: &EncodeOptions) -> String {
     format_key_text(key, options)
 }
 
-pub(super) fn joined_text_value(text: &str, options: &EncodeOptions) -> String {
-    if let Some(encoder) = options.encoder.as_ref() {
-        return encoder.encode(
-            EncodeToken::TextValue(text),
-            options.charset,
-            options.format,
-        );
-    }
-
-    text.to_owned()
-}
-
 pub(super) fn encode_string_or_raw(text: &str, options: &EncodeOptions) -> String {
     if options.encode {
         encode_with_charset(text, options.charset, options.format)
     } else {
-        text.to_owned()
+        // text that is not encoded is taken as already encoded, so `%20` is a space to the format
+        apply_format(text.to_owned(), options.format)
     }
 }
 
@@ -95,7 +84,7 @@ pub(super) fn format_key_text(text: &str, options: &EncodeOptions) -> String {
     if options.encode && !options.encode_values_only {
         encode_with_charset(text, options.charset, options.format)
     } else {
-        text.to_owned()
+        apply_format(text.to_owned(), options.format)
     }
 }
 
@@ -106,15 +95,27 @@ pub(super) fn encode_with_charset(text: &str, charset: Charset, format: Format) 
     }
 }
 
+/// Encodes the way Node `qs` does for `iso-8859-1`: JavaScript's `escape`, with `+` written as
+/// `%2B` and every code point outside Latin-1 written as one numeric entity. `escape` is
+/// independent of the format apart from the space, so `~`, `(` and `)` are always escaped and
+/// `*`, `/` and `@` never are.
 pub(super) fn percent_encode_latin1(text: &str, format: Format) -> String {
-    let mut output = String::new();
+    let mut output = String::with_capacity(text.len());
     for ch in text.chars() {
         let code = ch as u32;
-        if let Ok(byte) = u8::try_from(code) {
-            append_encoded_byte(byte, format, &mut output);
-        } else {
+        let Ok(byte) = u8::try_from(code) else {
             let numeric = format!("&#{code};");
             output.push_str(&percent_encode_bytes(numeric.as_bytes(), Format::Rfc3986));
+            continue;
+        };
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'@' | b'*' | b'_' | b'-' | b'.' | b'/') {
+            output.push(byte as char);
+        } else if byte == b' ' && !matches!(format, Format::Rfc3986) {
+            output.push('+');
+        } else {
+            output.push('%');
+            output.push(HEX[(byte >> 4) as usize] as char);
+            output.push(HEX[(byte & 0x0F) as usize] as char);
         }
     }
     output
