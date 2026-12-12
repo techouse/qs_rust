@@ -51,3 +51,13 @@ fn the_report_lists_every_size_with_its_ratio() {
     assert!(text.contains("n=    40"));
     assert!(text.contains("size step 4.00x"));
 }
+
+#[test]
+fn sparse_workload_preserves_every_value_in_index_order() {
+    let size = 250;
+    let result = decode(&super::sparse(size), &options_for(Limit::Wide, size)).unwrap();
+    let values = (0..size)
+        .map(|i| qs_rust::Value::String(i.to_string()))
+        .collect();
+    assert_eq!(result["a"], qs_rust::Value::Array(values));
+}

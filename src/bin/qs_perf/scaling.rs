@@ -134,7 +134,8 @@ fn mixed_merges(count: usize) -> String {
 }
 
 fn options_for(limit: Limit, count: usize) -> DecodeOptions {
-    let wide = count.saturating_mul(4).saturating_add(64);
+    // Sparse indices use stride seven. Keep that workload below the overflow boundary.
+    let wide = count.saturating_mul(8).saturating_add(64);
     let base = DecodeOptions::new().with_parameter_limit(usize::MAX);
     match limit {
         Limit::Wide => base.with_list_limit(wide),
@@ -182,17 +183,22 @@ fn measure_one(workload: &Workload, size: usize, warmups: usize, samples: usize)
     let query = (workload.build)(size);
     let options = options_for(workload.limit, size);
 
+    let run = || {
+        decode(&query, &options).unwrap_or_else(|error| {
+            panic!("{} at size {size} failed to decode: {error}", workload.name)
+        })
+    };
     for _ in 0..warmups {
-        let _ = decode(&query, &options);
+        std::hint::black_box(run());
     }
 
     let mut timings = Vec::with_capacity(samples);
     let mut keys = 0usize;
     for _ in 0..samples {
         let start = Instant::now();
-        let decoded = decode(&query, &options);
+        let decoded = run();
         timings.push(start.elapsed().as_secs_f64() * 1000.0);
-        keys = decoded.map_or(usize::MAX, |value| value.len());
+        keys = decoded.len();
     }
     timings.sort_by(|left, right| left.partial_cmp(right).expect("timings should be finite"));
 
