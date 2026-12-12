@@ -1856,3 +1856,75 @@ fn filter_owned_children_keep_traversal_order_and_borrowed_whitelist_can_repeat(
         ]));
     assert_encodes(json!({"a":[1]}), &o, "a[0]=1&a[0]=1");
 }
+
+#[test]
+fn charset_sentinel_fast_path_respects_parameter_limit_and_first_sentinel() {
+    let opts = DecodeOptions::new()
+        .with_charset(Charset::Iso88591)
+        .with_charset_sentinel(true);
+    assert_decodes("utf8=foo&a=1", &opts, json!({"a": "1"}));
+    assert_decodes(
+        "utf8=foo&utf8=%E2%9C%93&a=%C3%A9",
+        &opts,
+        json!({"utf8": "â\u{9c}\u{93}", "a": "Ã©"}),
+    );
+    assert_decodes(
+        "utf8=%E2%9C%93&utf8=bar&a=%C3%A9",
+        &opts,
+        json!({"utf8": "bar", "a": "é"}),
+    );
+    assert_decodes(
+        "a=1&utf8=%E2%9C%93&b=%C3%A9",
+        &opts,
+        json!({"a": "1", "b": "é"}),
+    );
+    assert_decodes(
+        "a=%E9&utf8=%26%2310003%3B",
+        &DecodeOptions::new()
+            .with_charset(Charset::Utf8)
+            .with_charset_sentinel(true)
+            .with_parameter_limit(1),
+        json!({"a": "%E9"}),
+    );
+    assert_decodes(
+        "a=1&utf8=%E2%9C%93&b=2",
+        &DecodeOptions::new()
+            .with_charset_sentinel(true)
+            .with_parameter_limit(3)
+            .with_throw_on_limit_exceeded(true),
+        json!({"a": "1", "b": "2"}),
+    );
+    assert!(matches!(
+        decode(
+            "a=1&utf8=%E2%9C%93&b=2",
+            &DecodeOptions::new()
+                .with_charset_sentinel(true)
+                .with_parameter_limit(2)
+                .with_throw_on_limit_exceeded(true),
+        ),
+        Err(qs_rust::DecodeError::ParameterLimitExceeded { limit: 2 })
+    ));
+}
+
+#[test]
+fn whitelist_and_skip_nulls_encode_depth_matches_node() {
+    let skipped = EncodeOptions::new()
+        .with_skip_nulls(true)
+        .with_max_depth(Some(1));
+    assert_eq!(
+        encode(&to_value(&json!({"a": [[null]]})), &skipped).unwrap(),
+        ""
+    );
+
+    let whitelisted = EncodeOptions::new()
+        .with_whitelist(Some(vec![
+            WhitelistSelector::Key("a".into()),
+            WhitelistSelector::Key("b".into()),
+        ]))
+        .with_max_depth(Some(1));
+    assert!(
+        encode(&to_value(&json!({"a": {"b": {"c": "d"}}})), &whitelisted)
+            .unwrap_err()
+            .is_depth_exceeded()
+    );
+}

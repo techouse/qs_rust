@@ -30,7 +30,7 @@ impl<'a> EncodeInput<'a> {
         }
     }
 
-    fn child(&mut self, key: &ChildKey, skip_nulls: bool) -> Self {
+    fn child(&mut self, key: &ChildKey, skip_nulls: bool) -> Option<Self> {
         // Only function filters create owned replacements. Their traversal visits each
         // key once, so a child can move out. Whitelists can repeat keys and always borrow.
         let child = match (self, key) {
@@ -49,11 +49,9 @@ impl<'a> EncodeInput<'a> {
             _ => None,
         };
         match child {
-            Some(child) if skip_nulls && matches!(child.as_value(), Some(Value::Null)) => {
-                Self::Omitted
-            }
-            Some(child) => child,
-            None => Self::Omitted,
+            Some(child) if skip_nulls && matches!(child.as_value(), Some(Value::Null)) => None,
+            Some(child) => Some(child),
+            None => Some(Self::Omitted),
         }
     }
 }
@@ -95,15 +93,15 @@ pub(super) fn encode_node_filtered<'a>(
     while let Some(mut frame) = stack.pop() {
         match frame.phase {
             EncodePhase::Start => {
-                if frame.input.as_value().is_none() {
-                    last_result = Some(Vec::new());
-                    continue;
-                }
-
                 if let Some(max_depth) = options.max_depth
                     && frame.depth > max_depth
                 {
                     return Err(EncodeError::DepthExceeded { depth: max_depth });
+                }
+
+                if frame.input.as_value().is_none() {
+                    last_result = Some(Vec::new());
+                    continue;
                 }
 
                 if has_function_filter(options) {
@@ -182,7 +180,10 @@ pub(super) fn encode_node_filtered<'a>(
 
                 let key = &frame.keys[frame.index];
                 frame.index += 1;
-                let input = frame.input.child(key, options.skip_nulls);
+                let Some(input) = frame.input.child(key, options.skip_nulls) else {
+                    stack.push(frame);
+                    continue;
+                };
                 let child_path = match key {
                     ChildKey::Key(key) => {
                         let component = raw_key_component(key, options);

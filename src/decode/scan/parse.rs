@@ -29,7 +29,7 @@ pub(in crate::decode) fn parse_query_string_values(
         if delimiter.is_empty() {
             return Err(DecodeError::EmptyDelimiter);
         }
-        if !options.charset_sentinel && !splits_through_encoded_brackets(input, options) {
+        if !splits_through_encoded_brackets(input, options) {
             let limit = options.parameter_limit;
             let prefix = if limit > input.len() {
                 input
@@ -212,8 +212,38 @@ fn parse_string_query_string_values(
     delimiter: &str,
     options: &DecodeOptions,
 ) -> Result<ParsedInput, DecodeError> {
+    // The prefix has already been limited. Scan the two sides of the first sentinel
+    // directly (excluding the sentinel and its adjacent delimiter), keeping the byte
+    // scanner and its flat accumulator for ordinary queries.
+    let mut segments = [input, ""];
+    let mut effective_charset = options.charset;
+    let without_sentinel;
+    let options = if options.charset_sentinel {
+        if let Some(part) = input
+            .split(delimiter)
+            .find(|part| part.starts_with("utf8="))
+        {
+            effective_charset = ScannedPart::new(part)
+                .sentinel_charset
+                .unwrap_or(options.charset);
+            let start = part.as_ptr() as usize - input.as_ptr() as usize;
+            let before = start
+                .checked_sub(delimiter.len())
+                .map_or("", |end| &input[..end]);
+            let after = input
+                .get(start + part.len() + delimiter.len()..)
+                .unwrap_or("");
+            segments = [before, after];
+        }
+        without_sentinel = options.clone().with_charset_sentinel(false);
+        &without_sentinel
+    } else {
+        options
+    };
+    let mut token_count = 0usize;
+    let mut has_any_structured_syntax = false;
+    let segments = segments.into_iter().filter(|s| !s.is_empty());
     if options.decoder().is_none() {
-        let effective_charset = options.charset;
         let mut values = if delimiter.len() == 1 {
             DefaultAccumulator::direct_with_capacity(estimate_part_capacity(
                 input,
@@ -223,53 +253,49 @@ fn parse_string_query_string_values(
         } else {
             DefaultAccumulator::direct()
         };
-        let mut token_count = 0usize;
-        let mut has_any_structured_syntax = false;
-
-        if delimiter.len() == 1 {
-            scan_default_parts_by_byte_delimiter(
-                input,
-                delimiter.as_bytes()[0],
-                effective_charset,
-                options,
-                &mut values,
-                &mut token_count,
-                &mut has_any_structured_syntax,
-            )?;
-        } else {
-            scan_string_parts(input, delimiter, |part| {
-                process_scanned_part_default_accumulator(
-                    part,
+        for input in segments {
+            if delimiter.len() == 1 {
+                scan_default_parts_by_byte_delimiter(
+                    input,
+                    delimiter.as_bytes()[0],
                     effective_charset,
                     options,
                     &mut values,
                     &mut token_count,
                     &mut has_any_structured_syntax,
-                )
-            })?;
+                )?;
+            } else {
+                scan_string_parts(input, delimiter, |part| {
+                    process_scanned_part_default_accumulator(
+                        part,
+                        effective_charset,
+                        options,
+                        &mut values,
+                        &mut token_count,
+                        &mut has_any_structured_syntax,
+                    )
+                })?;
+            }
         }
-
         return Ok(ParsedInput {
             values: values.into_flat_values(),
             has_any_structured_syntax,
         });
     }
 
-    let effective_charset = options.charset;
     let mut values = FlatValues::parsed();
-    let mut token_count = 0usize;
-    let mut has_any_structured_syntax = false;
-    scan_string_parts(input, delimiter, |part| {
-        process_scanned_part_custom(
-            part,
-            effective_charset,
-            options,
-            &mut values,
-            &mut token_count,
-            &mut has_any_structured_syntax,
-        )
-    })?;
-
+    for input in segments {
+        scan_string_parts(input, delimiter, |part| {
+            process_scanned_part_custom(
+                part,
+                effective_charset,
+                options,
+                &mut values,
+                &mut token_count,
+                &mut has_any_structured_syntax,
+            )
+        })?;
+    }
     Ok(ParsedInput {
         values,
         has_any_structured_syntax,
