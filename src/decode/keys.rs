@@ -191,7 +191,7 @@ fn should_create_empty_list(options: &DecodeOptions, leaf: &Node) -> bool {
     matches!(
         leaf,
         Node::Value(crate::value::Value::String(text)) if text.is_empty()
-    ) || matches!(leaf, Node::Value(crate::value::Value::Null))
+    ) || (options.strict_null_handling && matches!(leaf, Node::Value(crate::value::Value::Null)))
 }
 
 pub(super) fn key_might_be_structured(key: &str, options: &DecodeOptions) -> bool {

@@ -914,28 +914,10 @@ fn legacy_scalar_merge_key(node: &Node) -> LegacyKey {
         Node::Value(Value::Bool(flag)) => LegacyKey::Key(flag.to_string()),
         Node::Value(Value::I64(number)) => LegacyKey::Key(number.to_string()),
         Node::Value(Value::U64(number)) => LegacyKey::Key(number.to_string()),
-        Node::Value(Value::F64(number)) => LegacyKey::Key(js_number_text(*number)),
-        _ => LegacyKey::Pair,
-    }
-}
-
-/// The text JavaScript gives a number used as a property key.
-fn js_number_text(number: f64) -> String {
-    if number.is_nan() {
-        "NaN".to_owned()
-    } else if number.is_infinite() {
-        if number > 0.0 {
-            "Infinity"
-        } else {
-            "-Infinity"
+        Node::Value(Value::F64(number)) => {
+            LegacyKey::Key(crate::internal::js_number::format_f64(*number))
         }
-        .to_owned()
-    } else if number == 0.0 {
-        "0".to_owned()
-    } else if number == number.trunc() && number.abs() < 1e21 {
-        format!("{number:.0}")
-    } else {
-        number.to_string()
+        _ => LegacyKey::Pair,
     }
 }
 

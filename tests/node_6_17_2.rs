@@ -1564,3 +1564,68 @@ mod cross_port_hazards {
         );
     }
 }
+
+#[test]
+fn legacy_merge_uses_javascript_float_keys_without_losing_decimal_properties() {
+    for (number, key) in [
+        (1e-7, "1e-7"),
+        (1e-6, "0.000001"),
+        (1e20, "100000000000000000000"),
+        (1e21, "1e+21"),
+        (-1e-7, "-1e-7"),
+        (793_998_059_991_787.3, "793998059991787.2"),
+    ] {
+        let pairs = [
+            ("a[0.0000001]".to_owned(), Value::String("v".into())),
+            ("a".to_owned(), Value::F64(number)),
+        ];
+        let result = decode_pairs(pairs, &DecodeOptions::new().with_strict_merge(false)).unwrap();
+        assert_eq!(
+            to_json(&Value::Object(result)),
+            json!({"a":{"0.0000001":"v",(key):true}})
+        );
+    }
+}
+
+#[test]
+fn structured_null_is_an_element_unless_strict_null_handling_marks_an_empty_list() {
+    for strict in [false, true] {
+        let options = DecodeOptions::new()
+            .with_allow_empty_lists(true)
+            .with_strict_null_handling(strict);
+        let pair = || ("a[]".to_owned(), Value::Null);
+        let result = decode_pairs([pair()], &options).unwrap();
+        assert_eq!(
+            to_json(&Value::Object(result)),
+            if strict {
+                json!({"a":[]})
+            } else {
+                json!({"a":[null]})
+            }
+        );
+        let result = decode_pairs(
+            [("a".to_owned(), Value::String("x".into())), pair()],
+            &options,
+        )
+        .unwrap();
+        assert_eq!(
+            to_json(&Value::Object(result)),
+            if strict {
+                json!({"a":["x"]})
+            } else {
+                json!({"a":["x",null]})
+            }
+        );
+        let limited = decode_pairs(
+            [pair()],
+            &options
+                .with_list_limit(0)
+                .with_throw_on_limit_exceeded(true),
+        );
+        if strict {
+            assert_eq!(limited.unwrap()["a"], Value::Array(vec![]));
+        } else {
+            assert!(limited.unwrap_err().is_list_limit_exceeded());
+        }
+    }
+}
