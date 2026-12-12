@@ -1,6 +1,6 @@
 ## Unreleased
 
-Aligns decode with Node `qs` `6.17.2`.
+Aligns decode and encode with Node `qs` `6.17.2`.
 
 * [FIX] leave a value (or key) with a malformed `%` escape undecoded, as `decodeURIComponent` does in Node `qs`: `a=%20%` now decodes to `%20%` instead of ` %`; only `+` still becomes a space, and `%5B`/`%5D` still become brackets
 * [FIX] split a query part on its first `=`, as Node does: `q=%5B1%5D=2` is `q` and `[1]=2`, while a bracket group opened before the `=` (`a[>=]=23`) or a literal `]=` still ends the key at that `]=`; a custom `[` or `]` delimiter now splits at the encoded brackets too
@@ -28,6 +28,7 @@ Aligns decode with Node `qs` `6.17.2`.
 * **Latin-1 output:** only `Charset::Iso88591` output changes, and only for `*`, `@`, `/`, `~`, `(` and `)`; every form decodes to the same text.
 * **Numeric entities:** with `interpret_numeric_entities`, an entity above `U+10FFFF` or naming a lone surrogate half now decodes to `U+FFFD` instead of staying as literal text, and two entities that form a surrogate pair decode to one character.
 * **Merging and `list_limit`:** values such as `''`, `0`, `false` and `null` now take part in merges, and an object that outgrew `list_limit` keeps its indices instead of being shifted. Query strings that mix a plain key with bracket keys of the same name (`a=x&a[b]=y`) are the ones most likely to decode differently; the result matches Node `qs` `6.17.2`.
+* **Unencoded output and empty key segments:** with `encode = false` (or for keys under `encode_values_only`) a `%20` in the text is now written as `+` for `Format::Rfc1738` and `Format::Whatwg`, and `allow_dots` writes `a.=1` for an empty key below `a`.
 * **Malformed `%` escapes:** a value with a malformed escape is left as written (`%20%` stays `%20%`) instead of being half decoded.
 
 ## 2.0.1
