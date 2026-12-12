@@ -207,7 +207,7 @@ fn numeric_entities_past_the_code_point_range_are_replacement_characters_in_iso8
 }
 
 #[test]
-fn d7_iso88591_whatwg_matches_node_escape_and_single_codepoint_entities() {
+fn d7_iso88591_whatwg_keeps_rust_latin1_byte_encoding_and_single_codepoint_entities() {
     let encoded = encode(
         &Value::Object(IndexMap::from([(
             "a".to_owned(),
@@ -218,8 +218,7 @@ fn d7_iso88591_whatwg_matches_node_escape_and_single_codepoint_entities() {
             .with_format(qs_rust::Format::Whatwg),
     )
     .unwrap();
-    // Node writes `iso-8859-1` with `escape`: `*`, `@` and `/` stay literal, `~`, `(` and `)` are escaped
-    assert_eq!(encoded, "a=*%7E%28%29@/_+%2B%E9%26%23128512%3B");
+    assert_eq!(encoded, "a=*%7E%28%29%40%2F_+%2B%E9%26%23128512%3B");
 }
 
 #[test]

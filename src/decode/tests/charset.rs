@@ -97,5 +97,5 @@ fn numeric_entity_interpretation_only_applies_in_latin1_mode() {
 fn utf8_decode_scalar_falls_back_to_plus_fixed_text_on_invalid_bytes() {
     assert_eq!(decode_scalar("%FF", Charset::Utf8), "%FF");
     assert_eq!(decode_scalar("a+b%FF", Charset::Utf8), "a b%FF");
-    assert_eq!(decode_scalar("ø%41", Charset::Iso88591), "Ã¸A");
+    assert_eq!(decode_scalar("ø%41", Charset::Iso88591), "øA");
 }

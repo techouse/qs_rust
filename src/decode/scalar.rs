@@ -72,36 +72,33 @@ fn decode_scalar_utf8(value: &str) -> String {
 fn decode_scalar_latin1(value: &str) -> String {
     let bytes = value.as_bytes();
     let mut output = String::with_capacity(bytes.len());
-    let mut changed = false;
-    let mut index = 0usize;
-
+    let mut start = 0;
+    let mut index = 0;
     while index < bytes.len() {
-        match bytes[index] {
-            b'+' => {
-                output.push(' ');
-                changed = true;
-                index += 1;
-            }
+        let (width, ch) = match bytes[index] {
+            b'+' => (1, ' '),
             b'%' if index + 2 < bytes.len() => {
-                let hi = hex_value(bytes[index + 1]);
-                let lo = hex_value(bytes[index + 2]);
-                if let (Some(hi), Some(lo)) = (hi, lo) {
-                    output.push(char::from((hi << 4) | lo));
-                    changed = true;
-                    index += 3;
+                let (Some(hi), Some(lo)) =
+                    (hex_value(bytes[index + 1]), hex_value(bytes[index + 2]))
+                else {
+                    index += 1;
                     continue;
-                }
-                output.push('%');
-                index += 1;
+                };
+                (3, char::from((hi << 4) | lo))
             }
-            byte => {
-                output.push(char::from(byte));
+            _ => {
                 index += 1;
+                continue;
             }
-        }
+        };
+        // Only the escaped octet is Latin-1. Literal runs are already valid UTF-8.
+        output.push_str(&value[start..index]);
+        output.push(ch);
+        index += width;
+        start = index;
     }
-
-    if changed { output } else { value.to_owned() }
+    output.push_str(&value[start..]);
+    output
 }
 
 /// The text Node `qs` keeps when `decodeURIComponent` rejects a component.

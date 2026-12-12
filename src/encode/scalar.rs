@@ -97,8 +97,7 @@ pub(super) fn encode_with_charset(text: &str, charset: Charset, format: Format) 
 
 /// Encodes the way Node `qs` does for `iso-8859-1`: JavaScript's `escape`, with `+` written as
 /// `%2B` and every code point outside Latin-1 written as one numeric entity. `escape` is
-/// independent of the format apart from the space, so `~`, `(` and `)` are always escaped and
-/// `*`, `/` and `@` never are.
+/// used for the RFC formats. WHATWG retains the crate’s Latin-1 form encoding (D7).
 pub(super) fn percent_encode_latin1(text: &str, format: Format) -> String {
     let mut output = String::with_capacity(text.len());
     for ch in text.chars() {
@@ -108,7 +107,11 @@ pub(super) fn percent_encode_latin1(text: &str, format: Format) -> String {
             output.push_str(&percent_encode_bytes(numeric.as_bytes(), Format::Rfc3986));
             continue;
         };
-        if byte.is_ascii_alphanumeric() || matches!(byte, b'@' | b'*' | b'_' | b'-' | b'.' | b'/') {
+        if matches!(format, Format::Whatwg) {
+            append_encoded_byte(byte, format, &mut output);
+        } else if byte.is_ascii_alphanumeric()
+            || matches!(byte, b'@' | b'*' | b'_' | b'-' | b'.' | b'/')
+        {
             output.push(byte as char);
         } else if byte == b' ' && !matches!(format, Format::Rfc3986) {
             output.push('+');

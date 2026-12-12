@@ -1125,7 +1125,8 @@ mod stringify {
             &EncodeOptions::new()
                 .with_format(Format::Whatwg)
                 .with_charset(Charset::Iso88591),
-            "a=+%21%22%23%24%25%26%27%28%29*%2B%2C-./%3A%3B%3C%3D%3E%3F@%5B%5C%5D%5E_%60%7B%7C%7D%7E",
+            // Rust D7 preserves WHATWG escaping for @ and /.
+            "a=+%21%22%23%24%25%26%27%28%29*%2B%2C-.%2F%3A%3B%3C%3D%3E%3F%40%5B%5C%5D%5E_%60%7B%7C%7D%7E",
         );
         assert_encodes(
             json!({"a":"(x) y"}),
@@ -1628,4 +1629,18 @@ fn structured_null_is_an_element_unless_strict_null_handling_marks_an_empty_list
             assert!(limited.unwrap_err().is_list_limit_exceeded());
         }
     }
+}
+
+#[test]
+fn latin1_escapes_do_not_reinterpret_literal_unicode() {
+    let options = DecodeOptions::new()
+        .with_charset(Charset::Iso88591)
+        .with_comma(true)
+        .with_interpret_numeric_entities(true);
+    assert_decodes(
+        "é+%E9=é+%E9,🐶%26%2355357%3B",
+        &options,
+        json!({"é é":["é é","🐶�"]}),
+    );
+    assert_decodes("水%20x=💧%+é%FF水", &options, json!({"水 x":"💧% éÿ水"}));
 }
