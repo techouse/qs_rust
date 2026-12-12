@@ -78,3 +78,19 @@ fn sparse_and_dense_lists_with_the_same_slots_are_equal() {
         vec![(0, text("first")), (101, text("x"))]
     );
 }
+
+#[test]
+fn geometric_writes_promote_even_if_the_gap_never_exceeds_the_length() {
+    for initial in [30, 31] {
+        let mut list = ListItems::single(initial, text("x"));
+        for _ in 1..13 {
+            let gap = list.len() - (31 - initial);
+            list.place(list.len() + gap, text("x"));
+        }
+        assert!(is_sparse(&list));
+        assert_eq!(list.occupied(), 13);
+        let entries = list.into_present();
+        assert_eq!(entries[0].0, initial);
+        assert_eq!(entries[12].0, if initial == 31 { 135_166 } else { 126_975 });
+    }
+}

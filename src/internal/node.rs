@@ -225,8 +225,8 @@ impl ListItems {
     /// Writes `item` at `index`, growing the list as needed, and returns what was there.
     pub(crate) fn place(&mut self, index: usize, item: Node) -> Node {
         if let Slots::Dense { items, .. } = &mut self.slots
-            && index >= items.len()
-            && index - items.len() > items.len().max(SPARSE_GAP)
+            // Bound the number of holes per write, even for geometrically growing gaps.
+            && index.saturating_sub(items.len()) > SPARSE_GAP
         {
             let len = items.len();
             let sparse = std::mem::take(items)
@@ -264,13 +264,7 @@ impl ListItems {
 
 impl PartialEq for ListItems {
     fn eq(&self, other: &Self) -> bool {
-        let present = |list: &Self| {
-            (0..)
-                .zip(list.clone().into_vec())
-                .filter(|(_, item)| !item.is_undefined())
-                .collect::<Vec<(usize, Node)>>()
-        };
-        self.len() == other.len() && present(self) == present(other)
+        self.len() == other.len() && self.clone().into_present() == other.clone().into_present()
     }
 }
 
