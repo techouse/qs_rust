@@ -23,6 +23,7 @@ enum CompactObjectKind {
     Overflow {
         max_index: u64,
         generated_indices: Option<HashSet<u64>>,
+        named: bool,
     },
     Conflict {
         max_index: u64,
@@ -48,11 +49,13 @@ pub(crate) fn compact(node: Node, allow_sparse_lists: bool) -> Node {
                         entries,
                         max_index,
                         generated_indices,
+                        named,
                     } => {
                         frame.source_entries = entries.into_iter().collect();
                         frame.object_kind = CompactObjectKind::Overflow {
                             max_index,
                             generated_indices,
+                            named,
                         };
                         frame.phase = CompactPhase::ObjectIter;
                     }
@@ -89,10 +92,12 @@ pub(crate) fn compact(node: Node, allow_sparse_lists: bool) -> Node {
                             CompactObjectKind::Overflow {
                                 max_index,
                                 generated_indices,
+                                named,
                             } => Node::OverflowObject {
                                 entries,
                                 max_index,
                                 generated_indices,
+                                named,
                             },
                             CompactObjectKind::Conflict { max_index } => {
                                 Node::ConflictObject { entries, max_index }
@@ -108,6 +113,7 @@ pub(crate) fn compact(node: Node, allow_sparse_lists: bool) -> Node {
                     if let CompactObjectKind::Overflow {
                         max_index,
                         generated_indices,
+                        ..
                     } = &mut frame.object_kind
                         && let Some(idx) =
                             parse_generated_index(&key, *max_index, generated_indices.as_ref())

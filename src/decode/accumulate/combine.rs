@@ -1,9 +1,14 @@
 //! Duplicate-combine helpers for flat decode accumulation.
 
+use std::collections::HashSet;
+
+use indexmap::IndexMap;
+
 use crate::error::DecodeError;
 use crate::internal::node::Node;
 use crate::internal::overflow::{
-    finalize_list, list_limit_overflow, next_free_index, record_generated_index,
+    array_to_numeric_object, finalize_list, list_limit_overflow, next_free_index,
+    parse_canonical_index, record_generated_index,
 };
 use crate::options::DecodeOptions;
 use crate::value::Value;
@@ -13,26 +18,49 @@ pub(in crate::decode) fn combine_with_limit(
     next: Node,
     options: &DecodeOptions,
 ) -> Result<Node, DecodeError> {
-    let mut next_items = Vec::new();
-    flatten_for_combine(next, &mut next_items);
+    let limit_error = || DecodeError::ListLimitExceeded {
+        limit: options.list_limit,
+    };
 
     if let Node::OverflowObject {
         mut entries,
         mut max_index,
         mut generated_indices,
+        named,
     } = current
     {
-        let current_len = max_index
+        if options.throw_on_limit_exceeded {
+            return Err(limit_error());
+        }
+        if let Node::OverflowObject {
+            entries: next_entries,
+            max_index: next_max,
+            ..
+        } = next
+        {
+            let offset = max_index.checked_add(1).ok_or_else(limit_error)?;
+            max_index = append_overflow(
+                &mut entries,
+                &mut generated_indices,
+                offset,
+                next_entries,
+                next_max,
+                options,
+            )?;
+            return Ok(Node::OverflowObject {
+                entries,
+                max_index,
+                generated_indices,
+                named,
+            });
+        }
+
+        let mut next_items = Vec::new();
+        flatten_for_combine(next, &mut next_items);
+        max_index
             .checked_add(1)
-            .ok_or(DecodeError::ListLimitExceeded {
-                limit: options.list_limit,
-            })?;
-        let total_len = current_len.checked_add(next_items.len() as u64).ok_or(
-            DecodeError::ListLimitExceeded {
-                limit: options.list_limit,
-            },
-        )?;
-        list_limit_overflow(total_len, options)?;
+            .and_then(|len| len.checked_add(next_items.len() as u64))
+            .ok_or_else(limit_error)?;
 
         for item in next_items {
             if item.is_undefined() {
@@ -47,14 +75,70 @@ pub(in crate::decode) fn combine_with_limit(
             entries,
             max_index,
             generated_indices,
+            named,
         });
     }
 
     let mut combined = Vec::new();
     flatten_for_combine(current, &mut combined);
-    combined.extend(next_items);
 
+    if let Node::OverflowObject {
+        entries: next_entries,
+        max_index: next_max,
+        ..
+    } = next
+    {
+        let offset = combined.len() as u64;
+        let mut entries = array_to_numeric_object(combined, false);
+        let mut generated_indices = None;
+        let max_index = append_overflow(
+            &mut entries,
+            &mut generated_indices,
+            offset,
+            next_entries,
+            next_max,
+            options,
+        )?;
+        return Ok(Node::OverflowObject {
+            entries,
+            max_index,
+            generated_indices,
+            named: false,
+        });
+    }
+
+    flatten_for_combine(next, &mut combined);
     finalize_list(combined, options)
+}
+
+/// Appends an overflow object's values after `offset`, as `concat` spreads a list.
+fn append_overflow(
+    entries: &mut IndexMap<String, Node>,
+    generated_indices: &mut Option<HashSet<u64>>,
+    offset: u64,
+    source: IndexMap<String, Node>,
+    source_max: u64,
+    options: &DecodeOptions,
+) -> Result<u64, DecodeError> {
+    let limit_error = || DecodeError::ListLimitExceeded {
+        limit: options.list_limit,
+    };
+    let mut indexed: Vec<(u64, Node)> = Vec::with_capacity(source.len());
+    for (key, value) in source {
+        match parse_canonical_index(&key) {
+            Some(index) => indexed.push((index, value)),
+            None => {
+                entries.entry(key).or_insert(value);
+            }
+        }
+    }
+    indexed.sort_by_key(|(index, _)| *index);
+    for (index, value) in indexed {
+        let dest = offset.checked_add(index).ok_or_else(limit_error)?;
+        entries.insert(dest.to_string(), value);
+        record_generated_index(generated_indices, dest);
+    }
+    offset.checked_add(source_max).ok_or_else(limit_error)
 }
 
 fn flatten_for_combine(node: Node, output: &mut Vec<Node>) {

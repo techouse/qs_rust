@@ -36,6 +36,7 @@ fn combine_with_limit_flattens_overflow_appends_and_respects_throw_on_limit_exce
         .into(),
         max_index: 1,
         generated_indices: None,
+        named: false,
     };
     let next = Node::array(vec![
         Node::scalar(Value::String("c".to_owned())),
@@ -56,6 +57,7 @@ fn combine_with_limit_flattens_overflow_appends_and_respects_throw_on_limit_exce
             .into(),
             max_index: 3,
             generated_indices: None,
+            named: false,
         }
     );
 
@@ -94,6 +96,7 @@ fn combine_with_limit_skips_undefined_items_inside_overflow_appends() {
         entries: [("0".to_owned(), Node::scalar(Value::String("a".to_owned())))].into(),
         max_index: 0,
         generated_indices: None,
+        named: false,
     };
     let next = Node::array(vec![
         Node::Undefined,
@@ -111,6 +114,7 @@ fn combine_with_limit_skips_undefined_items_inside_overflow_appends() {
             .into(),
             max_index: 1,
             generated_indices: None,
+            named: false,
         }
     );
 }
@@ -136,6 +140,7 @@ fn combine_with_limit_skips_occupied_keys_past_max_safe_index_and_records_proven
         .into(),
         max_index: max_safe,
         generated_indices: None,
+        named: false,
     };
     let combined = combine_with_limit(
         current,
@@ -163,6 +168,7 @@ fn combine_with_limit_skips_occupied_keys_past_max_safe_index_and_records_proven
             .into(),
             max_index: max_safe + 2,
             generated_indices: Some(HashSet::from([max_safe + 2])),
+            named: false,
         }
     );
 }
@@ -376,21 +382,14 @@ fn mixed_indexed_and_append_list_growth_throws_cumulatively() {
 fn mixed_indexed_and_scalar_list_growth_preserves_overflow_indices() {
     let decoded = decode("a[0]=x&a=y&a[]=z", &DecodeOptions::new().with_list_limit(1)).unwrap();
 
+    // an overflow object stands for a list, so a later `[]` appends after its last index
     assert_eq!(
         decoded.get("a"),
         Some(&Value::Object(
             [
-                (
-                    "0".to_owned(),
-                    Value::Object(
-                        [
-                            ("0".to_owned(), Value::String("x".to_owned())),
-                            ("1".to_owned(), Value::String("z".to_owned())),
-                        ]
-                        .into(),
-                    ),
-                ),
+                ("0".to_owned(), Value::String("x".to_owned())),
                 ("1".to_owned(), Value::String("y".to_owned())),
+                ("2".to_owned(), Value::String("z".to_owned())),
             ]
             .into(),
         ))
@@ -434,64 +433,32 @@ fn nested_mixed_list_growth_throws_cumulatively() {
 }
 
 #[test]
-fn right_hand_comma_overflow_matches_v6_17_1_combine_shapes() {
+fn right_hand_comma_overflow_matches_v6_17_2_combine_shapes() {
     let options = DecodeOptions::new().with_comma(true).with_list_limit(2);
+    let flat = |entries: &[&str]| {
+        Some(Value::Object(
+            entries
+                .iter()
+                .enumerate()
+                .map(|(index, text)| (index.to_string(), Value::String((*text).to_owned())))
+                .collect(),
+        ))
+    };
 
-    // a=x&a=b,c,d -> {"a": ["x", {"0": "b", "1": "c", "2": "d"}]}
+    // an overflow object on either side is spread, like `concat` spreads a list
     let right_overflow = decode("a=x&a=b,c,d", &options).unwrap();
     assert_eq!(
-        right_overflow.get("a"),
-        Some(&Value::Array(vec![
-            Value::String("x".to_owned()),
-            Value::Object(
-                [
-                    ("0".to_owned(), Value::String("b".to_owned())),
-                    ("1".to_owned(), Value::String("c".to_owned())),
-                    ("2".to_owned(), Value::String("d".to_owned())),
-                ]
-                .into(),
-            ),
-        ]))
+        right_overflow.get("a").cloned(),
+        flat(&["x", "b", "c", "d"])
     );
 
-    // a=b,c,d&a=x -> {"a": {"0": "b", "1": "c", "2": "d", "3": "x"}}
     let left_overflow = decode("a=b,c,d&a=x", &options).unwrap();
-    assert_eq!(
-        left_overflow.get("a"),
-        Some(&Value::Object(
-            [
-                ("0".to_owned(), Value::String("b".to_owned())),
-                ("1".to_owned(), Value::String("c".to_owned())),
-                ("2".to_owned(), Value::String("d".to_owned())),
-                ("3".to_owned(), Value::String("x".to_owned())),
-            ]
-            .into(),
-        ))
-    );
+    assert_eq!(left_overflow.get("a").cloned(), flat(&["b", "c", "d", "x"]));
 
-    // a=b,c,d&a=e,f,g -> {"a": {"0": "b", "1": "c", "2": "d", "3": {"0": "e", "1": "f", "2": "g"}}}
     let both_overflow = decode("a=b,c,d&a=e,f,g", &options).unwrap();
     assert_eq!(
-        both_overflow.get("a"),
-        Some(&Value::Object(
-            [
-                ("0".to_owned(), Value::String("b".to_owned())),
-                ("1".to_owned(), Value::String("c".to_owned())),
-                ("2".to_owned(), Value::String("d".to_owned())),
-                (
-                    "3".to_owned(),
-                    Value::Object(
-                        [
-                            ("0".to_owned(), Value::String("e".to_owned())),
-                            ("1".to_owned(), Value::String("f".to_owned())),
-                            ("2".to_owned(), Value::String("g".to_owned())),
-                        ]
-                        .into(),
-                    ),
-                ),
-            ]
-            .into(),
-        ))
+        both_overflow.get("a").cloned(),
+        flat(&["b", "c", "d", "e", "f", "g"])
     );
 }
 

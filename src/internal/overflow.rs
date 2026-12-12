@@ -180,6 +180,7 @@ pub(crate) fn overflow_from_items(items: Vec<Node>) -> Node {
         entries,
         max_index,
         generated_indices: None,
+        named: false,
     }
 }
 

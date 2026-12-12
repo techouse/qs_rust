@@ -179,6 +179,7 @@ fn parse_object(
                 entries,
                 max_index: index,
                 generated_indices: None,
+                named: false,
             };
             continue;
         }

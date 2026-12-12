@@ -251,26 +251,35 @@ fn d9_indices_at_or_above_two_to_the_53_stay_plain_string_keys() {
 }
 
 #[test]
-fn scalar_first_sparse_merge_preserves_holes_for_v6_17_1_parity() {
-    // Matches Node qs v6.17.1: `[s].concat([<empty>, x])` has length 3, so list_limit=2
-    // throws when strict and overflows to {"0": "s", "2": "x"} when non-strict.
+fn scalar_first_sparse_merge_counts_elements_not_holes_for_v6_17_2_parity() {
+    // Matches Node qs v6.17.2: `[s].concat([<empty>, x])` holds two elements, which fit a
+    // list_limit of 2 whether or not the limit is strict, and the hole is compacted away.
+    for strict in [false, true] {
+        let decoded = decode(
+            "a=s&a[1]=x",
+            &DecodeOptions::new()
+                .with_list_limit(2)
+                .with_throw_on_limit_exceeded(strict),
+        )
+        .unwrap();
+        assert_eq!(
+            decoded.get("a"),
+            Some(&Value::Array(vec![
+                Value::String("s".to_owned()),
+                Value::String("x".to_owned()),
+            ]))
+        );
+    }
+
+    // Three elements past a list_limit of 2 overflow, or throw when strict.
     let strict_err = decode(
-        "a=s&a[1]=x",
+        "a=s&a[1]=x&a[2]=y",
         &DecodeOptions::new()
             .with_list_limit(2)
             .with_throw_on_limit_exceeded(true),
     )
     .unwrap_err();
     assert!(strict_err.is_list_limit_exceeded());
-
-    let soft = decode("a=s&a[1]=x", &DecodeOptions::new().with_list_limit(2)).unwrap();
-    assert_eq!(
-        soft.get("a"),
-        Some(&Value::Object(IndexMap::from([
-            ("0".to_owned(), Value::String("s".to_owned())),
-            ("2".to_owned(), Value::String("x".to_owned())),
-        ])))
-    );
 }
 
 #[test]

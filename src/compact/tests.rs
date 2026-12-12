@@ -88,6 +88,7 @@ fn compact_preserves_named_overflow_keys_while_dropping_undefined_children() {
             .into(),
             max_index: 1,
             generated_indices: None,
+            named: false,
         },
         false,
     );
@@ -120,12 +121,14 @@ fn compact_invalidates_generated_provenance_for_removed_undefined_entries() {
     generated.insert(gen_idx);
     let seeded = Node::OverflowObject {
         entries: [
+            ("0".to_owned(), scalar("h")),
             (max_safe.to_string(), scalar("x")),
             (gen_key.clone(), Node::Undefined),
         ]
         .into(),
         max_index: gen_idx,
         generated_indices: Some(generated),
+        named: false,
     };
 
     // Explicitly assert BEFORE compact that the generated key and provenance exist.
@@ -178,6 +181,7 @@ fn compact_invalidates_generated_provenance_for_removed_undefined_entries() {
         Value::Object(
             [
                 ("0".to_owned(), Value::String("s".to_owned())),
+                ("1".to_owned(), Value::String("h".to_owned())),
                 ((max_safe + 2).to_string(), Value::String("x".to_owned())),
                 (gen_key, Value::String("explicit".to_owned())),
             ]
@@ -218,6 +222,7 @@ fn compact_keeps_conflict_cursors_and_live_overflow_provenance() {
         .into(),
         max_index: live,
         generated_indices: Some(HashSet::from([removed, live])),
+        named: false,
     };
     assert_eq!(
         compact(overflow, false),
@@ -225,6 +230,7 @@ fn compact_keeps_conflict_cursors_and_live_overflow_provenance() {
             entries: [(live.to_string(), scalar("keep"))].into(),
             max_index: live,
             generated_indices: Some(HashSet::from([live])),
+            named: false,
         }
     );
 }

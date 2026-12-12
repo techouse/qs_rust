@@ -31,6 +31,10 @@ pub(crate) enum Node {
         max_index: u64,
         /// Lazily tracked indices generated past `MAX_SAFE_ARRAY_INDEX`.
         generated_indices: Option<HashSet<u64>>,
+        /// Whether this began as an object or holds a named key, so it is an
+        /// object past the list limit rather than a stand-in for a list.
+        /// Only a list-like overflow object merges lists the way lists merge.
+        named: bool,
     },
     /// A map converted from a conflict array, tracking its next conflict index.
     ConflictObject {
@@ -57,18 +61,6 @@ impl Node {
 
     pub(crate) fn is_undefined(&self) -> bool {
         matches!(self, Self::Undefined)
-    }
-
-    pub(crate) fn is_falsy_merge_source(&self) -> bool {
-        matches!(
-            self,
-            Self::Undefined
-                | Self::Value(Value::Null)
-                | Self::Value(Value::Bool(false))
-                | Self::Value(Value::I64(0))
-                | Self::Value(Value::U64(0))
-        ) || matches!(self, Self::Value(Value::F64(value)) if *value == 0.0 || value.is_nan())
-            || matches!(self, Self::Value(Value::String(text)) if text.is_empty())
     }
 
     pub(crate) fn is_map_like(&self) -> bool {

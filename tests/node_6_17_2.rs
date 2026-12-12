@@ -36,6 +36,17 @@ fn assert_decodes(query: &str, options: &DecodeOptions, expected: Json) {
     );
 }
 
+#[track_caller]
+fn assert_list_limit_error(query: &str, options: &DecodeOptions) {
+    match decode(query, options) {
+        Err(error) => assert!(
+            error.is_list_limit_exceeded(),
+            "decode({query:?}) failed with {error:?}"
+        ),
+        Ok(value) => panic!("decode({query:?}) should exceed the list limit, got {value:?}"),
+    }
+}
+
 mod malformed_escapes {
     use super::*;
 
@@ -386,6 +397,394 @@ mod numeric_entities {
             "foo=%26%2355357%3B%26%231114112%3B",
             &DecodeOptions::new().with_interpret_numeric_entities(true),
             json!({ "foo": "&#55357;&#1114112;" }),
+        );
+    }
+}
+
+/// Merging after a list has grown past `arrayLimit`, plus the empty values and conflicts that
+/// `merge` used to skip or mis-shape.
+mod merging {
+    use super::*;
+
+    #[test]
+    fn overflow_objects_keep_their_indices() {
+        assert_decodes(
+            "a[20]=x&a=y",
+            &DecodeOptions::new().with_list_limit(5),
+            json!({"a":{"20":"x","21":"y"}}),
+        );
+        assert_decodes(
+            "a=y&a[20]=x",
+            &DecodeOptions::new().with_list_limit(5),
+            json!({"a":{"0":"y","20":"x"}}),
+        );
+        assert_decodes(
+            "a=y&a[20]=x&a[]=z",
+            &DecodeOptions::new().with_list_limit(5),
+            json!({"a":{"0":"y","20":"x","21":"z"}}),
+        );
+        assert_decodes(
+            "m=x&m[20]=y",
+            &DecodeOptions::new().with_list_limit(5),
+            json!({"m":{"0":"x","20":"y"}}),
+        );
+        assert_decodes(
+            "m[20]=y&m=x",
+            &DecodeOptions::new().with_list_limit(5),
+            json!({"m":{"20":"y","21":"x"}}),
+        );
+        assert_decodes(
+            "m=x&m[a]=1&m[20]=y",
+            &DecodeOptions::new().with_list_limit(5),
+            json!({"m":{"0":"x","1":{"a":"1"},"20":"y"}}),
+        );
+        assert_decodes(
+            "a[6]=x&a[7]=y",
+            &DecodeOptions::new().with_list_limit(5),
+            json!({"a":{"6":"x","7":"y"}}),
+        );
+        assert_decodes(
+            "a[6]=x&a[6]=y",
+            &DecodeOptions::new().with_list_limit(5),
+            json!({"a":{"6":["x","y"]}}),
+        );
+        assert_decodes(
+            "a[6]=x&a[6][b]=y",
+            &DecodeOptions::new().with_list_limit(5),
+            json!({"a":{"6":"x","7":{"b":"y"}}}),
+        );
+    }
+
+    #[test]
+    fn lists_past_the_limit_merge_like_lists() {
+        assert_decodes(
+            "a[]=1&a[]=2&a[]=3&a[0]=z",
+            &DecodeOptions::new().with_list_limit(2),
+            json!({"a":{"0":"1","1":"2","2":"3","3":"z"}}),
+        );
+        assert_decodes(
+            "a[]=1&a[]=2&a[]=3&a[]=4&a[]=5",
+            &DecodeOptions::new().with_list_limit(2),
+            json!({"a":{"0":"1","1":"2","2":"3","3":"4","4":"5"}}),
+        );
+        assert_decodes(
+            "a[]=1&a[]=2&a[]=3&a[1][b]=z",
+            &DecodeOptions::new().with_list_limit(2),
+            json!({"a":{"0":"1","1":"2","2":"3","3":{"b":"z"}}}),
+        );
+        assert_decodes(
+            "a[0][b]=1&a[1][b]=2&a[2][b]=3&a[1][c]=z",
+            &DecodeOptions::new().with_list_limit(2),
+            json!({"a":{"0":{"b":"1"},"1":{"b":"2","c":"z"},"2":{"b":"3"}}}),
+        );
+        assert_decodes(
+            "a[]=1&a[]=2&a[]=3&a[3]=z&a[3]=w",
+            &DecodeOptions::new().with_list_limit(2),
+            json!({"a":{"0":"1","1":"2","2":"3","3":["z","w"]}}),
+        );
+        assert_decodes(
+            "a=1&a=2&a=3&a[]=4",
+            &DecodeOptions::new().with_list_limit(2),
+            json!({"a":{"0":"1","1":"2","2":"3","3":"4"}}),
+        );
+        assert_decodes(
+            "a=1&a=2&a=3&a=4&a[]=5&a[]=6",
+            &DecodeOptions::new().with_list_limit(2),
+            json!({"a":{"0":"1","1":"2","2":"3","3":"4","4":"5","5":"6"}}),
+        );
+        assert_decodes(
+            "a[]=1&a[]=2&a[]=3&a[x]=y",
+            &DecodeOptions::new().with_list_limit(2),
+            json!({"a":{"0":"1","1":"2","2":"3","x":"y"}}),
+        );
+        assert_decodes(
+            "a[]=1&a[]=2&a[]=3&a[x]=y&a[0]=z",
+            &DecodeOptions::new().with_list_limit(2),
+            json!({"a":{"0":["1","z"],"1":"2","2":"3","x":"y"}}),
+        );
+    }
+
+    #[test]
+    fn plain_values_around_overflow() {
+        assert_decodes(
+            "a=x&a=y&a=z&a[]=w",
+            &DecodeOptions::new().with_list_limit(2),
+            json!({"a":{"0":"x","1":"y","2":"z","3":"w"}}),
+        );
+        assert_decodes(
+            "a[]=w&a=x&a=y&a=z",
+            &DecodeOptions::new().with_list_limit(2),
+            json!({"a":{"0":"w","1":"x","2":"y","3":"z"}}),
+        );
+        assert_decodes(
+            "a=x&a[]=y&a=z&a=w",
+            &DecodeOptions::new().with_list_limit(1),
+            json!({"a":{"0":"x","1":"z","2":"w","3":"y"}}),
+        );
+        assert_decodes(
+            "a=x&a=b,c,d",
+            &DecodeOptions::new().with_list_limit(2).with_comma(true),
+            json!({"a":{"0":"x","1":"b","2":"c","3":"d"}}),
+        );
+        assert_decodes(
+            "a=b,c,d&a=x",
+            &DecodeOptions::new().with_list_limit(2).with_comma(true),
+            json!({"a":{"0":"b","1":"c","2":"d","3":"x"}}),
+        );
+        assert_decodes(
+            "a=b,c,d&a=e,f,g",
+            &DecodeOptions::new().with_list_limit(2).with_comma(true),
+            json!({"a":{"0":"b","1":"c","2":"d","3":"e","4":"f","5":"g"}}),
+        );
+        assert_decodes(
+            "a=x&a[]=b,c,d",
+            &DecodeOptions::new().with_list_limit(2).with_comma(true),
+            json!({"a":["x",["b","c","d"]]}),
+        );
+        assert_decodes(
+            "a[]=b,c,d&a[]=e",
+            &DecodeOptions::new().with_list_limit(2).with_comma(true),
+            json!({"a":[["b","c","d"],"e"]}),
+        );
+        assert_decodes(
+            "a[]=b,c,d&a[]=e,f",
+            &DecodeOptions::new().with_list_limit(2).with_comma(true),
+            json!({"a":[["b","c","d"],["e","f"]]}),
+        );
+        assert_decodes(
+            "a=x&a[]=b,c,d&a[]=e",
+            &DecodeOptions::new().with_list_limit(2).with_comma(true),
+            json!({"a":{"0":"x","1":["b","c","d"],"2":"e"}}),
+        );
+    }
+
+    #[test]
+    fn an_oversized_comma_group_spreads() {
+        assert_decodes(
+            "a[]=b,c,d,e",
+            &DecodeOptions::new().with_list_limit(2).with_comma(true),
+            json!({"a":[["b","c","d","e"]]}),
+        );
+        assert_decodes(
+            "a=b,c,d,e",
+            &DecodeOptions::new().with_list_limit(2).with_comma(true),
+            json!({"a":{"0":"b","1":"c","2":"d","3":"e"}}),
+        );
+        assert_decodes(
+            "a[]=x&a[]=b,c,d,e",
+            &DecodeOptions::new().with_list_limit(2).with_comma(true),
+            json!({"a":["x",["b","c","d","e"]]}),
+        );
+        assert_decodes(
+            "a[]=b,c,d,e&a[]=x",
+            &DecodeOptions::new().with_list_limit(2).with_comma(true),
+            json!({"a":[["b","c","d","e"],"x"]}),
+        );
+        assert_decodes(
+            "a=x&a=b,c,d,e&a=y",
+            &DecodeOptions::new().with_list_limit(2).with_comma(true),
+            json!({"a":{"0":"x","1":"b","2":"c","3":"d","4":"e","5":"y"}}),
+        );
+        assert_decodes(
+            "a[]=b,c,d&a[]=e,f,g",
+            &DecodeOptions::new().with_list_limit(2).with_comma(true),
+            json!({"a":[["b","c","d"],["e","f","g"]]}),
+        );
+    }
+
+    #[test]
+    fn strict_merge_conflicts_append_in_either_order() {
+        assert_decodes(
+            "a=x&a[b]=1",
+            &DecodeOptions::new(),
+            json!({"a":["x",{"b":"1"}]}),
+        );
+        assert_decodes(
+            "a[b]=1&a=x",
+            &DecodeOptions::new(),
+            json!({"a":[{"b":"1"},"x"]}),
+        );
+        assert_decodes(
+            "a=x&a[b]=1&a=y",
+            &DecodeOptions::new(),
+            json!({"a":{"0":"x","1":"y","b":"1"}}),
+        );
+        assert_decodes(
+            "a[b]=1&a=x&a=y",
+            &DecodeOptions::new(),
+            json!({"a":{"0":"x","1":"y","b":"1"}}),
+        );
+        assert_decodes(
+            "a=x&a[b]=1&a[c]=2",
+            &DecodeOptions::new(),
+            json!({"a":{"0":"x","1":{"b":"1"},"c":"2"}}),
+        );
+        assert_decodes(
+            "a=x&a[b]=1&a[]=y",
+            &DecodeOptions::new(),
+            json!({"a":["x",{"b":"1"},"y"]}),
+        );
+        assert_decodes(
+            "a[b]=1&a=x&a[c]=2",
+            &DecodeOptions::new(),
+            json!({"a":{"0":{"b":"1"},"1":"x","c":"2"}}),
+        );
+        assert_decodes(
+            "a=x&a[b]=1",
+            &DecodeOptions::new().with_strict_merge(false),
+            json!({"a":["x",{"b":"1"}]}),
+        );
+        assert_decodes(
+            "a[b]=1&a=x",
+            &DecodeOptions::new().with_strict_merge(false),
+            json!({"a":{"b":"1","x":true}}),
+        );
+        assert_decodes(
+            "a=x&a[b]=1&a=y",
+            &DecodeOptions::new()
+                .with_list_limit(2)
+                .with_throw_on_limit_exceeded(true),
+            json!({"a":{"0":"x","1":"y","b":"1"}}),
+        );
+        assert_decodes(
+            "a=x&a[b]=1",
+            &DecodeOptions::new().with_list_limit(1),
+            json!({"a":{"0":"x","1":{"b":"1"}}}),
+        );
+        assert_list_limit_error(
+            "a=x&a[b]=1",
+            &DecodeOptions::new()
+                .with_list_limit(1)
+                .with_throw_on_limit_exceeded(true),
+        );
+    }
+
+    #[test]
+    fn empty_values_are_merged() {
+        assert_decodes(
+            "m[a]=1&m=",
+            &DecodeOptions::new(),
+            json!({"m":[{"a":"1"},""]}),
+        );
+        assert_decodes(
+            "m=&m[a]=1",
+            &DecodeOptions::new(),
+            json!({"m":["",{"a":"1"}]}),
+        );
+        assert_decodes(
+            "m[a]=1&m",
+            &DecodeOptions::new().with_strict_null_handling(true),
+            json!({"m":[{"a":"1"},null]}),
+        );
+        assert_decodes(
+            "m[a]=1&m=&m[b]=2",
+            &DecodeOptions::new(),
+            json!({"m":{"0":{"a":"1"},"1":"","b":"2"}}),
+        );
+        assert_decodes(
+            "m[a]=1&m=",
+            &DecodeOptions::new().with_strict_merge(false),
+            json!({"m":{"a":"1"}}),
+        );
+        assert_decodes(
+            "m[a]=1&m",
+            &DecodeOptions::new()
+                .with_strict_merge(false)
+                .with_strict_null_handling(true),
+            json!({"m":{"a":"1"}}),
+        );
+        assert_decodes("m[]=1&m=", &DecodeOptions::new(), json!({"m":["1",""]}));
+        assert_decodes("m=&m=", &DecodeOptions::new(), json!({"m":["",""]}));
+        assert_decodes(
+            "m=0&m[a]=1",
+            &DecodeOptions::new(),
+            json!({"m":["0",{"a":"1"}]}),
+        );
+        assert_decodes(
+            "m[a]=1&m=0",
+            &DecodeOptions::new().with_strict_merge(false),
+            json!({"m":{"0":true,"a":"1"}}),
+        );
+        assert_decodes(
+            "m[a]=1&m=x",
+            &DecodeOptions::new().with_strict_merge(false),
+            json!({"m":{"a":"1","x":true}}),
+        );
+        assert_decodes(
+            "m[a]=1&m=",
+            &DecodeOptions::new().with_strict_merge(false),
+            json!({"m":{"a":"1"}}),
+        );
+    }
+
+    #[test]
+    fn sparse_elements_count_as_elements() {
+        assert_decodes(
+            "a=y&a[19]=x",
+            &DecodeOptions::new().with_list_limit(3),
+            json!({"a":{"0":"y","19":"x"}}),
+        );
+        assert_decodes(
+            "a=y&a[19]=x",
+            &DecodeOptions::new().with_list_limit(2),
+            json!({"a":{"0":"y","19":"x"}}),
+        );
+        assert_decodes(
+            "a=y&a[1]=x",
+            &DecodeOptions::new()
+                .with_list_limit(2)
+                .with_throw_on_limit_exceeded(true),
+            json!({"a":["y","x"]}),
+        );
+        assert_decodes(
+            "a=y&a[1]=x&a[2]=z",
+            &DecodeOptions::new().with_list_limit(2),
+            json!({"a":{"0":"y","2":"x","3":"z"}}),
+        );
+        assert_list_limit_error(
+            "a=y&a[1]=x&a[2]=z",
+            &DecodeOptions::new()
+                .with_list_limit(2)
+                .with_throw_on_limit_exceeded(true),
+        );
+        assert_decodes(
+            "a[2]=x&a[]=y&a[]=z",
+            &DecodeOptions::new().with_list_limit(3),
+            json!({"a":["y","z","x"]}),
+        );
+        assert_decodes(
+            "a=v0&a[1]=v1&a[x]=v2&a[]=v3",
+            &DecodeOptions::new(),
+            json!({"a":{"0":["v0","v3"],"2":"v1","x":"v2"}}),
+        );
+    }
+
+    #[test]
+    fn a_scalar_before_an_overflow_object() {
+        assert_decodes(
+            "a=s&a[20]=x",
+            &DecodeOptions::new().with_list_limit(5),
+            json!({"a":{"0":"s","20":"x"}}),
+        );
+        assert_decodes(
+            "a=s&a[]=1&a[]=2&a[]=3",
+            &DecodeOptions::new().with_list_limit(2),
+            json!({"a":{"0":"s","1":"1","2":"2","3":"3"}}),
+        );
+        assert_decodes(
+            "a=s&a=b,c,d",
+            &DecodeOptions::new().with_list_limit(2).with_comma(true),
+            json!({"a":{"0":"s","1":"b","2":"c","3":"d"}}),
+        );
+        assert_decodes(
+            "a=s&a[20]=x&a[21]=y",
+            &DecodeOptions::new().with_list_limit(5),
+            json!({"a":{"0":"s","20":"x","21":"y"}}),
+        );
+        assert_decodes(
+            "a=s&a[0]=w&a[20]=x",
+            &DecodeOptions::new().with_list_limit(5),
+            json!({"a":{"0":"s","1":"w","20":"x"}}),
         );
     }
 }
