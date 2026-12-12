@@ -5,7 +5,7 @@
 
 use qs_rust::{
     Charset, DecodeOptions, Delimiter, Duplicates, EncodeOptions, Format, ListFormat, Value,
-    decode, encode,
+    decode, decode_pairs, encode,
 };
 use serde_json::{Value as Json, json};
 
@@ -1174,6 +1174,221 @@ mod stringify {
             json!({"":1}),
             &EncodeOptions::new().with_allow_dots(true),
             "=1",
+        );
+    }
+}
+
+/// `decode_pairs` is the structured-input entry point: it takes owned `Value`s, skips the raw
+/// query-string rules, and merges the pairs the way `decode` merges parsed parts.
+mod structured_input {
+    use super::*;
+
+    fn pairs(entries: Vec<(&str, Value)>) -> Vec<(String, Value)> {
+        entries
+            .into_iter()
+            .map(|(key, value)| (key.to_owned(), value))
+            .collect()
+    }
+
+    fn text(value: &str) -> Value {
+        Value::String(value.to_owned())
+    }
+
+    #[test]
+    fn a_comma_string_is_one_value_and_is_never_split() {
+        // Node splits a comma value of an object input past `arrayLimit` into an object; a Rust
+        // `Value` is already structured, so a string stays a string whatever the options say.
+        let options = DecodeOptions::new().with_comma(true).with_list_limit(2);
+        let decoded = decode_pairs(pairs(vec![("a", text("b,c,d,e"))]), &options).unwrap();
+        assert_eq!(decoded.get("a"), Some(&text("b,c,d,e")));
+    }
+
+    #[test]
+    fn an_opaque_value_sharing_a_key_with_a_bracket_key_stays_a_value() {
+        let bytes = Value::Bytes(vec![1, 2, 3]);
+        let options = DecodeOptions::new();
+
+        let first = decode_pairs(
+            pairs(vec![("a", bytes.clone()), ("a[b]", text("c"))]),
+            &options,
+        )
+        .unwrap();
+        assert_eq!(
+            first.get("a"),
+            Some(&Value::Array(vec![
+                bytes.clone(),
+                Value::Object([("b".to_owned(), text("c"))].into()),
+            ]))
+        );
+
+        let second = decode_pairs(
+            pairs(vec![("a[b]", text("c")), ("a", bytes.clone())]),
+            &options,
+        )
+        .unwrap();
+        assert_eq!(
+            second.get("a"),
+            Some(&Value::Array(vec![
+                Value::Object([("b".to_owned(), text("c"))].into()),
+                bytes,
+            ]))
+        );
+    }
+
+    #[test]
+    fn falsy_values_are_merged_like_any_other() {
+        let options = DecodeOptions::new();
+        for falsy in [Value::Null, Value::Bool(false), Value::I64(0), text("")] {
+            let decoded = decode_pairs(
+                pairs(vec![("m[a]", text("1")), ("m", falsy.clone())]),
+                &options,
+            )
+            .unwrap();
+            assert_eq!(
+                decoded.get("m"),
+                Some(&Value::Array(vec![
+                    Value::Object([("a".to_owned(), text("1"))].into()),
+                    falsy,
+                ]))
+            );
+        }
+    }
+}
+
+/// More cases from the `qs` 6.17.2 test suite: empty values, `+`, and `arrayLimit` boundaries.
+mod upstream_cases {
+    use super::*;
+
+    #[test]
+    fn empty_and_nested_values_keep_the_object_they_collide_with() {
+        assert_decodes(
+            "a[b][c]=1&a[b]=",
+            &DecodeOptions::new(),
+            json!({"a":{"b":[{"c":"1"},""]}}),
+        );
+        assert_decodes(
+            "a[a]=x&a.a=",
+            &DecodeOptions::new().with_allow_dots(true),
+            json!({"a":{"a":["x",""]}}),
+        );
+        assert_decodes(
+            "m[a]=1&m=",
+            &DecodeOptions::new(),
+            json!({"m":[{"a":"1"},""]}),
+        );
+        assert_decodes(
+            "a[y]=v0&a=v1&a[2]=v2&a[]=v3",
+            &DecodeOptions::new().with_list_limit(2),
+            json!({"a":{"0":[{"y":"v0"},"v3"],"1":"v1","2":"v2"}}),
+        );
+        assert_decodes(
+            "a[y]=v0&a=v1&a[2]=v2",
+            &DecodeOptions::new().with_list_limit(2),
+            json!({"a":{"0":{"y":"v0"},"1":"v1","2":"v2"}}),
+        );
+        assert_decodes(
+            "a=v1&a[y]=v0&a[]=v3",
+            &DecodeOptions::new().with_list_limit(2),
+            json!({"a":{"0":"v1","1":{"y":"v0"},"2":"v3"}}),
+        );
+    }
+
+    #[test]
+    fn a_plus_is_a_space_in_keys_and_values() {
+        assert_decodes("a+b=c+d", &DecodeOptions::new(), json!({"a b":"c d"}));
+        assert_decodes("a%2Bb=c%2Bd", &DecodeOptions::new(), json!({"a+b":"c+d"}));
+        assert_decodes(
+            "a[b+c]=d+e",
+            &DecodeOptions::new(),
+            json!({"a":{"b c":"d e"}}),
+        );
+        assert_decodes(
+            "a=b+c&a=d+e",
+            &DecodeOptions::new(),
+            json!({"a":["b c","d e"]}),
+        );
+        assert_decodes(
+            "a+b=c%2Bd",
+            &DecodeOptions::new().with_charset(Charset::Iso88591),
+            json!({"a b":"c+d"}),
+        );
+        assert_decodes(
+            "a%20b=c+d",
+            &DecodeOptions::new().with_charset(Charset::Iso88591),
+            json!({"a b":"c d"}),
+        );
+    }
+
+    #[test]
+    fn list_limit_boundaries() {
+        assert_decodes(
+            "a[0]=x&a[1]=y",
+            &DecodeOptions::new().with_list_limit(1),
+            json!({"a":{"0":"x","1":"y"}}),
+        );
+        assert_decodes(
+            "a[0]=x&a[1]=y",
+            &DecodeOptions::new().with_list_limit(2),
+            json!({"a":["x","y"]}),
+        );
+        assert_decodes(
+            "a[1]=x",
+            &DecodeOptions::new().with_list_limit(1),
+            json!({"a":{"1":"x"}}),
+        );
+        assert_decodes(
+            "a[0]=x",
+            &DecodeOptions::new().with_list_limit(0),
+            json!({"a":{"0":"x"}}),
+        );
+        assert_decodes(
+            "a=x&a=y",
+            &DecodeOptions::new().with_list_limit(1),
+            json!({"a":{"0":"x","1":"y"}}),
+        );
+        assert_decodes(
+            "a=x&a=y",
+            &DecodeOptions::new().with_list_limit(2),
+            json!({"a":["x","y"]}),
+        );
+        assert_decodes(
+            "a=x&a=y",
+            &DecodeOptions::new().with_list_limit(0),
+            json!({"a":{"0":"x","1":"y"}}),
+        );
+        assert_list_limit_error(
+            "a[]=x&a[]=y",
+            &DecodeOptions::new()
+                .with_list_limit(1)
+                .with_throw_on_limit_exceeded(true),
+        );
+        assert_list_limit_error(
+            "a=x&a=y",
+            &DecodeOptions::new()
+                .with_list_limit(1)
+                .with_throw_on_limit_exceeded(true),
+        );
+        assert_decodes(
+            "a=x&a=y",
+            &DecodeOptions::new()
+                .with_list_limit(2)
+                .with_throw_on_limit_exceeded(true),
+            json!({"a":["x","y"]}),
+        );
+        assert_list_limit_error(
+            "a=x,y,z",
+            &DecodeOptions::new()
+                .with_list_limit(2)
+                .with_comma(true)
+                .with_throw_on_limit_exceeded(true),
+        );
+        assert_decodes(
+            "a=x,y",
+            &DecodeOptions::new()
+                .with_list_limit(2)
+                .with_comma(true)
+                .with_throw_on_limit_exceeded(true),
+            json!({"a":["x","y"]}),
         );
     }
 }
