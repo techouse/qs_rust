@@ -9,6 +9,7 @@ const DEFAULT_SAMPLES: usize = 7;
 pub(super) enum Scenario {
     Encode,
     Decode,
+    Scaling,
     All,
 }
 
@@ -27,6 +28,8 @@ pub(super) struct Args {
     pub(super) decode_case: Option<DecodeCase>,
     pub(super) max_encode_depth: Option<usize>,
     pub(super) output: Option<String>,
+    pub(super) sizes: Option<Vec<usize>>,
+    pub(super) workload: Option<String>,
 }
 
 pub(super) fn parse_args() -> Args {
@@ -45,6 +48,8 @@ where
     let mut decode_case = None;
     let mut max_encode_depth = None;
     let mut output = None;
+    let mut sizes = None;
+    let mut workload = None;
 
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
@@ -54,6 +59,7 @@ where
                 scenario = match value.as_ref() {
                     "encode" => Scenario::Encode,
                     "decode" => Scenario::Decode,
+                    "scaling" => Scenario::Scaling,
                     "all" => Scenario::All,
                     _ => panic!("unsupported scenario: {}", value.as_ref()),
                 };
@@ -103,6 +109,26 @@ where
                         .to_owned(),
                 );
             }
+            "--sizes" => {
+                let value = args
+                    .next()
+                    .expect("--sizes requires a comma-separated list");
+                sizes = Some(
+                    value
+                        .as_ref()
+                        .split(',')
+                        .map(|size| size.parse().expect("--sizes must be integers"))
+                        .collect(),
+                );
+            }
+            "--workload" => {
+                workload = Some(
+                    args.next()
+                        .expect("--workload requires a name")
+                        .as_ref()
+                        .to_owned(),
+                );
+            }
             _ => panic!("unsupported argument: {}", arg.as_ref()),
         }
     }
@@ -117,6 +143,8 @@ where
         decode_case,
         max_encode_depth,
         output,
+        sizes,
+        workload,
     }
 }
 
