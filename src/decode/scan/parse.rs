@@ -1,14 +1,14 @@
 //! Scan entrypoints that choose the appropriate raw parsing strategy.
 
 use crate::error::DecodeError;
-use crate::options::{Charset, DecodeOptions, Delimiter};
+use crate::options::{DecodeOptions, Delimiter};
 
 use super::super::accumulate::{
     process_query_part_custom, process_query_part_default, process_scanned_part_custom,
     process_scanned_part_default, process_scanned_part_default_accumulator,
 };
 use super::super::flat::{DefaultAccumulator, FlatValues, ParsedInput};
-use super::metadata::{ScannedPart, charset_sentinel};
+use super::metadata::ScannedPart;
 use super::parts::{
     estimate_part_capacity, scan_default_parts_by_byte_delimiter, scan_string_parts,
 };
@@ -23,14 +23,28 @@ pub(in crate::decode) fn parse_query_string_values(
         input
     };
 
-    if splits_through_encoded_brackets(input, options) {
-        return parse_normalized_query_string_values(input, options);
+    // Keep the common literal-delimiter path allocation-free. Count empty parts too,
+    // and reject an excess before invoking user callbacks or interpreting any values.
+    if let Delimiter::String(delimiter) = options.delimiter() {
+        if delimiter.is_empty() {
+            return Err(DecodeError::EmptyDelimiter);
+        }
+        if !options.charset_sentinel && !splits_through_encoded_brackets(input, options) {
+            let limit = options.parameter_limit;
+            let prefix = if limit > input.len() {
+                input
+            } else if let Some((end, _)) = input.match_indices(delimiter.as_str()).nth(limit - 1) {
+                if options.throw_on_limit_exceeded {
+                    return Err(DecodeError::ParameterLimitExceeded { limit });
+                }
+                &input[..end]
+            } else {
+                input
+            };
+            return parse_string_query_string_values(prefix, delimiter, options);
+        }
     }
-
-    match options.delimiter() {
-        Delimiter::String(text) => parse_string_query_string_values(input, text, options),
-        Delimiter::Regex(regex) => parse_regex_query_string_values(input, regex, options),
-    }
+    parse_bounded_parts(input, options)
 }
 
 /// Node `qs` writes `%5B` and `%5D` as brackets before it splits the input, so a delimiter such
@@ -78,49 +92,92 @@ fn normalize_encoded_brackets(input: &str) -> String {
     output
 }
 
-fn split_all_parts<'a>(
+fn split_parts<'a>(
     input: &'a str,
-    options: &DecodeOptions,
-) -> Result<Vec<&'a str>, DecodeError> {
-    match options.delimiter() {
-        Delimiter::String(text) if text.is_empty() => Err(DecodeError::EmptyDelimiter),
-        Delimiter::String(text) => Ok(input.split(text.as_str()).collect()),
-        Delimiter::Regex(regex) => Ok(regex.split(input).collect()),
+    delimiter: &'a Delimiter,
+) -> Box<dyn Iterator<Item = &'a str> + 'a> {
+    match delimiter {
+        Delimiter::String(text) => Box::new(input.split(text.as_str())),
+        Delimiter::Regex(regex) => Box::new(regex.split(input)),
     }
 }
 
-/// Splits the bracket-normalized input the way Node `qs` does. The key/value split of each part
-/// still has to know whether the *raw* part holds a literal `]=`.
-fn parse_normalized_query_string_values(
-    input: &str,
-    options: &DecodeOptions,
-) -> Result<ParsedInput, DecodeError> {
-    let normalized = normalize_encoded_brackets(input);
-    let parts = split_all_parts(&normalized, options)?;
-    let raw_parts = split_all_parts(input, options)?;
-    let same_shape = raw_parts.len() == parts.len();
+/// Match delimiters on the bracket-normalized text, but retain raw callback slices.
+/// Node compares raw and normalized part counts *after* applying the split limit.
+fn parse_bounded_parts(input: &str, options: &DecodeOptions) -> Result<ParsedInput, DecodeError> {
+    let normalized =
+        splits_through_encoded_brackets(input, options).then(|| normalize_encoded_brackets(input));
+    let text = normalized.as_deref().unwrap_or(input);
+    let limit = options.parameter_limit;
+    let split_limit = limit.saturating_add(usize::from(options.throw_on_limit_exceeded));
+    let parts: Vec<_> = split_parts(text, options.delimiter())
+        .take(split_limit)
+        .collect();
+    if parts.len() > limit {
+        return Err(DecodeError::ParameterLimitExceeded { limit });
+    }
 
-    let effective_charset = if options.charset_sentinel {
-        parts
-            .iter()
-            .filter(|part| !part.is_empty())
-            .find_map(|part| charset_sentinel(part))
-            .unwrap_or(options.charset)
+    let literal_equals = normalized.as_ref().map(|_| {
+        split_parts(input, options.delimiter())
+            .take(split_limit)
+            .map(|part| part.contains("]="))
+            .collect::<Vec<_>>()
+    });
+    let sentinel = options
+        .charset_sentinel
+        .then(|| parts.iter().position(|part| part.starts_with("utf8=")))
+        .flatten();
+    let effective_charset = sentinel
+        .and_then(|index| ScannedPart::new(parts[index]).sentinel_charset)
+        .unwrap_or(options.charset);
+    // Only the first literal utf8= part is the sentinel. Later occurrences are data.
+    let without_sentinel;
+    let options = if options.charset_sentinel {
+        without_sentinel = options.clone().with_charset_sentinel(false);
+        &without_sentinel
     } else {
-        options.charset
+        options
     };
 
     let mut values = FlatValues::parsed();
-    let mut token_count = 0usize;
+    let mut token_count = 0;
     let mut has_any_structured_syntax = false;
-    for (index, part) in parts.iter().enumerate() {
-        if part.is_empty() {
+    // Split slices arrive in order. Advance across each raw byte at most once, including
+    // any encoded brackets consumed by the delimiter. No per-escape index is needed.
+    let mut raw_position = 0;
+    let mut normalized_position = 0;
+    let mut raw_offset = |end| {
+        while normalized_position < end {
+            let bytes = &input.as_bytes()[raw_position..];
+            raw_position += if matches!(bytes, [b'%', b'5', b'B' | b'b' | b'D' | b'd', ..]) {
+                3
+            } else {
+                1
+            };
+            normalized_position += 1;
+        }
+        raw_position
+    };
+    for (index, &part) in parts.iter().enumerate() {
+        if part.is_empty() || sentinel == Some(index) {
             continue;
         }
-        let literal_bracket_equals = !same_shape || raw_parts[index].contains("]=");
-        let scanned = ScannedPart::with_literal_bracket_equals(part, literal_bracket_equals);
-        if options.decoder().is_none() {
-            process_scanned_part_default(
+        if let Some(raw) = &literal_equals {
+            let literal = raw.len() != parts.len() || raw[index];
+            let part = if options.decoder().is_some() {
+                // Each normalized bracket before a boundary replaced three ASCII bytes by one.
+                let start = part.as_ptr() as usize - text.as_ptr() as usize;
+                &input[raw_offset(start)..raw_offset(start + part.len())]
+            } else {
+                part
+            };
+            let scanned = ScannedPart::with_literal_bracket_equals(part, literal);
+            let process = if options.decoder().is_none() {
+                process_scanned_part_default
+            } else {
+                process_scanned_part_custom
+            };
+            process(
                 scanned,
                 effective_charset,
                 options,
@@ -129,8 +186,13 @@ fn parse_normalized_query_string_values(
                 &mut has_any_structured_syntax,
             )?;
         } else {
-            process_scanned_part_custom(
-                scanned,
+            let process = if options.decoder().is_none() {
+                process_query_part_default
+            } else {
+                process_query_part_custom
+            };
+            process(
+                part,
                 effective_charset,
                 options,
                 &mut values,
@@ -139,7 +201,6 @@ fn parse_normalized_query_string_values(
             )?;
         }
     }
-
     Ok(ParsedInput {
         values,
         has_any_structured_syntax,
@@ -152,7 +213,7 @@ fn parse_string_query_string_values(
     options: &DecodeOptions,
 ) -> Result<ParsedInput, DecodeError> {
     if options.decoder().is_none() {
-        let effective_charset = detect_charset_sentinel_in_input(input, options)?;
+        let effective_charset = options.charset;
         let mut values = if delimiter.len() == 1 {
             DefaultAccumulator::direct_with_capacity(estimate_part_capacity(
                 input,
@@ -194,7 +255,7 @@ fn parse_string_query_string_values(
         });
     }
 
-    let effective_charset = detect_charset_sentinel_in_input(input, options)?;
+    let effective_charset = options.charset;
     let mut values = FlatValues::parsed();
     let mut token_count = 0usize;
     let mut has_any_structured_syntax = false;
@@ -213,119 +274,4 @@ fn parse_string_query_string_values(
         values,
         has_any_structured_syntax,
     })
-}
-
-fn parse_regex_query_string_values(
-    input: &str,
-    regex: &regex::Regex,
-    options: &DecodeOptions,
-) -> Result<ParsedInput, DecodeError> {
-    let effective_charset = detect_charset_sentinel_in_input(input, options)?;
-    let mut values = FlatValues::parsed();
-    let mut token_count = 0usize;
-    let mut has_any_structured_syntax = false;
-
-    if options.decoder().is_none() {
-        for part in regex.split(input).filter(|part| !part.is_empty()) {
-            process_query_part_default(
-                part,
-                effective_charset,
-                options,
-                &mut values,
-                &mut token_count,
-                &mut has_any_structured_syntax,
-            )?;
-        }
-    } else {
-        for part in regex.split(input).filter(|part| !part.is_empty()) {
-            process_query_part_custom(
-                part,
-                effective_charset,
-                options,
-                &mut values,
-                &mut token_count,
-                &mut has_any_structured_syntax,
-            )?;
-        }
-    }
-
-    Ok(ParsedInput {
-        values,
-        has_any_structured_syntax,
-    })
-}
-
-fn detect_charset_sentinel_in_input(
-    input: &str,
-    options: &DecodeOptions,
-) -> Result<Charset, DecodeError> {
-    if !options.charset_sentinel {
-        return Ok(options.charset);
-    }
-
-    match options.delimiter() {
-        Delimiter::String(text) => {
-            Ok(find_charset_sentinel_in_string_parts(input, text)?.unwrap_or(options.charset))
-        }
-        Delimiter::Regex(regex) => Ok(regex
-            .split(input)
-            .filter(|part| !part.is_empty())
-            .find_map(charset_sentinel)
-            .unwrap_or(options.charset)),
-    }
-}
-
-fn find_charset_sentinel_in_string_parts(
-    input: &str,
-    delimiter: &str,
-) -> Result<Option<Charset>, DecodeError> {
-    if delimiter.is_empty() {
-        return Err(DecodeError::EmptyDelimiter);
-    }
-
-    if delimiter.len() == 1 {
-        let delimiter = delimiter.as_bytes()[0];
-        let mut start = 0usize;
-        let bytes = input.as_bytes();
-
-        for (index, byte) in bytes.iter().enumerate() {
-            if *byte != delimiter {
-                continue;
-            }
-
-            if index > start {
-                let sentinel = ScannedPart::new(&input[start..index]).sentinel_charset;
-                if sentinel.is_some() {
-                    return Ok(sentinel);
-                }
-            }
-            start = index + 1;
-        }
-
-        if start < input.len() {
-            return Ok(ScannedPart::new(&input[start..]).sentinel_charset);
-        }
-
-        return Ok(None);
-    }
-
-    let mut start = 0usize;
-    while start <= input.len() {
-        let next = input[start..].find(delimiter);
-        let end = next.map_or(input.len(), |index| start + index);
-
-        if end > start {
-            let sentinel = ScannedPart::new(&input[start..end]).sentinel_charset;
-            if sentinel.is_some() {
-                return Ok(sentinel);
-            }
-        }
-
-        let Some(_) = next else {
-            break;
-        };
-        start = end + delimiter.len();
-    }
-
-    Ok(None)
 }

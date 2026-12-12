@@ -1644,3 +1644,80 @@ fn latin1_escapes_do_not_reinterpret_literal_unicode() {
     );
     assert_decodes("水%20x=💧%+é%FF水", &options, json!({"水 x":"💧% éÿ水"}));
 }
+
+#[test]
+fn raw_decoder_receives_original_escapes_when_matching_normalized_delimiters() {
+    let options =
+        DecodeOptions::new().with_decoder(Some(DecodeDecoder::new(|s, _, _| s.to_owned())));
+    for delimiter in [
+        Delimiter::String(";".into()),
+        Delimiter::String("b".into()),
+        Delimiter::String("5".into()),
+        Delimiter::Regex(regex::Regex::new("[;b]").unwrap()),
+    ] {
+        let o = options.clone().with_delimiter(delimiter);
+        assert_decodes("a%5B0%5D=x", &o, json!({"a%5B0%5D":"x"}));
+        assert_decodes("a=%5Bhi%5D", &o, json!({"a":"%5Bhi%5D"}));
+    }
+    for delimiter in [
+        Delimiter::String("[".into()),
+        Delimiter::Regex(regex::Regex::new(r"\[").unwrap()),
+    ] {
+        let o = options.clone().with_delimiter(delimiter);
+        assert_decodes(
+            "é=x%5D%5By=%5d😀%5bz=w",
+            &o,
+            json!({"é":"x%5D","y":"%5d😀","z":"w"}),
+        );
+    }
+}
+
+#[test]
+fn only_accepted_parts_affect_split_shape_charset_and_callbacks() {
+    let base = DecodeOptions::new()
+        .with_parameter_limit(1)
+        .with_charset_sentinel(true);
+    for delimiter in [
+        Delimiter::String("[".into()),
+        Delimiter::Regex(regex::Regex::new(r"\[").unwrap()),
+    ] {
+        let o = base.clone().with_delimiter(delimiter);
+        assert_decodes("q=x%5D=y%5Bz=1", &o, json!({"q":"x]=y"}));
+        assert_decodes("a=%E9%5Bz%5Butf8=%26%2310003%3b", &o, json!({"a":"%E9"}));
+    }
+    for (delimiter, sep) in [
+        (Delimiter::String("&".into()), "&"),
+        (Delimiter::String(";;".into()), ";;"),
+        (Delimiter::Regex(regex::Regex::new("[&;]").unwrap()), ";"),
+        (Delimiter::String("[".into()), "%5B"),
+    ] {
+        let o = base.clone().with_delimiter(delimiter);
+        assert_decodes(
+            &format!("a=%E9{sep}utf8=%26%2310003%3b"),
+            &o,
+            json!({"a":"%E9"}),
+        );
+        for sentinel in [true, false] {
+            let o = o.clone().with_charset_sentinel(sentinel);
+            let q = format!("a=1{sep}{sep}b=2");
+            let o = o.with_parameter_limit(2);
+            assert_decodes(&q, &o, json!({"a":"1"}));
+            let strict = o.with_throw_on_limit_exceeded(true);
+            for q in [q, format!("a=1{sep}b=2{sep}"), format!("{sep}a=1{sep}b=2")] {
+                assert_eq!(decode(&q, &strict).unwrap_err().parameter_limit(), Some(2));
+                let custom = strict
+                    .clone()
+                    .with_decoder(Some(DecodeDecoder::new(|_, _, _| {
+                        panic!("limit must be checked before callbacks")
+                    })));
+                assert_eq!(decode(&q, &custom).unwrap_err().parameter_limit(), Some(2));
+            }
+        }
+    }
+    let o = DecodeOptions::new().with_charset_sentinel(true);
+    assert_decodes(
+        "UTF8=foo&utf8=unknown&utf8=%26%2310003%3b&a=%E9",
+        &o,
+        json!({"UTF8":"foo","utf8":"&#10003;","a":"%E9"}),
+    );
+}
