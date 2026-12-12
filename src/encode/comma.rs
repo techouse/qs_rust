@@ -1,5 +1,6 @@
 //! Comma-list encoding helpers.
 
+use crate::error::EncodeError;
 use crate::key_path::KeyPathNode;
 use crate::options::{EncodeFilter, EncodeOptions};
 use crate::value::Value;
@@ -15,13 +16,14 @@ pub(super) fn encode_comma_array(
     items: &[Value],
     path: &KeyPathNode,
     options: &EncodeOptions,
-) -> Vec<String> {
+    depth: usize,
+) -> Result<Vec<String>, EncodeError> {
     if items.is_empty() {
-        return if options.allow_empty_lists {
+        return Ok(if options.allow_empty_lists {
             vec![finalize_empty_list_key(path.materialize(), options)]
         } else {
             Vec::new()
-        };
+        });
     }
 
     let mut joined = String::new();
@@ -31,20 +33,23 @@ pub(super) fn encode_comma_array(
     let mut empty_string = false;
     let prefix = matches!(options.filter, Some(EncodeFilter::Function(_)))
         .then(|| filter_prefix(path.materialize(), options));
-    let mut append = |item: &Value| {
+    let mut append = |item: &Value| -> Result<(), EncodeError> {
         let input = if let Some(prefix) = &prefix {
             apply_filter_result(EncodeInput::Borrowed(item), prefix, options)
         } else {
             EncodeInput::Borrowed(item)
         };
         let Some(value) = input.as_value() else {
-            return;
+            return Ok(());
         };
+        if let (Some(limit), Value::Array(nested)) = (options.max_depth, value) {
+            check_nested_depth(nested, depth, limit)?;
+        }
         // A serializer can change its answer. Resolve the item once, including nullness.
         let text = encoded_scalar_text(value, options);
         if text.is_none() && options.comma_compact_nulls {
             dropped_null = true;
-            return;
+            return Ok(());
         }
         if count > 0 {
             joined.push(',');
@@ -55,21 +60,22 @@ pub(super) fn encode_comma_array(
         if let Some(text) = text {
             joined.push_str(&encode_string_or_raw(&text, options));
         }
+        Ok(())
     };
 
     if matches!(options.filter, Some(EncodeFilter::Whitelist(_))) {
         for index in comma_array_indices(items, options) {
             if let Some(item) = items.get(index) {
-                append(item);
+                append(item)?;
             }
         }
     } else {
         for item in items {
-            append(item);
+            append(item)?;
         }
     }
     if count == 0 {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     let key_path = if options.comma_round_trip && count == 1 {
         path.append_empty_list_suffix()
@@ -79,12 +85,34 @@ pub(super) fn encode_comma_array(
     // Preserve the compact-null convention for one empty survivor only.
     if count == 1 && (null_like || (dropped_null && empty_string)) {
         if options.skip_nulls {
-            return Vec::new();
+            return Ok(Vec::new());
         }
         if options.strict_null_handling {
-            return vec![finalize_key_only_fragment(key_path.materialize(), options)];
+            return Ok(vec![finalize_key_only_fragment(
+                key_path.materialize(),
+                options,
+            )]);
         }
     }
     let key = finalize_key_path(key_path.materialize(), options);
-    vec![format!("{key}={joined}")]
+    Ok(vec![format!("{key}={joined}")])
+}
+
+// A flat comma list is one value at its key's depth. Each nested array adds a level.
+// Check before handing a nested array to a custom encoder as a typed token.
+fn check_nested_depth(items: &[Value], depth: usize, limit: usize) -> Result<(), EncodeError> {
+    let mut stack = vec![items.iter()];
+    while !stack.is_empty() {
+        if stack.len() > limit.saturating_sub(depth) {
+            return Err(EncodeError::DepthExceeded { depth: limit });
+        }
+        match stack.last_mut().and_then(Iterator::next) {
+            Some(Value::Array(children)) => stack.push(children.iter()),
+            Some(_) => {}
+            None => {
+                stack.pop();
+            }
+        }
+    }
+    Ok(())
 }

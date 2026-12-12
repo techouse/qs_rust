@@ -1741,3 +1741,118 @@ fn comma_compaction_preserves_two_empty_strings() {
         }
     }
 }
+
+#[test]
+fn nested_comma_depth_includes_filtered_replacements() {
+    let root = to_value(&json!({"a":[[["x"]]]}));
+    for filtered in [false, true] {
+        let mut options = EncodeOptions::new().with_list_format(ListFormat::Comma);
+        if filtered {
+            options =
+                options.with_filter(Some(EncodeFilter::Function(FunctionFilter::new(|_, _| {
+                    FilterResult::Keep
+                }))));
+        }
+        for limit in [0, 1] {
+            assert!(
+                encode(&root, &options.clone().with_max_depth(Some(limit)))
+                    .unwrap_err()
+                    .is_depth_exceeded()
+            );
+        }
+        assert_eq!(
+            encode(&root, &options.with_max_depth(Some(2))).unwrap(),
+            "a=x"
+        );
+    }
+    let options = EncodeOptions::new()
+        .with_list_format(ListFormat::Comma)
+        .with_max_depth(Some(0))
+        .with_filter(Some(EncodeFilter::Function(FunctionFilter::new(
+            |_, v| match v {
+                Value::String(_) => FilterResult::Replace(Value::Array(vec![Value::I64(1)])),
+                _ => FilterResult::Keep,
+            },
+        ))));
+    assert!(
+        encode(&to_value(&json!({"a":["x"]})), &options)
+            .unwrap_err()
+            .is_depth_exceeded()
+    );
+}
+
+#[test]
+fn filtered_depth_check_on_a_small_stack() {
+    const CHILD: &str = "QS_RUST_DEPTH_TEST_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "filtered_depth_check_on_a_small_stack"])
+            .env(CHILD, "1")
+            .status()
+            .unwrap();
+        assert!(status.success(), "child process exited with {status}");
+        return;
+    }
+    fn deep_list() -> Value {
+        (0..5000).fold(Value::String("x".into()), |v, _| Value::Array(vec![v]))
+    }
+    let root = Value::Object(
+        [(
+            "a".into(),
+            Value::Object([("b".into(), deep_list())].into()),
+        )]
+        .into(),
+    );
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .stack_size(128 * 1024)
+            .spawn_scoped(scope, || {
+                for filter in [
+                    EncodeFilter::Function(FunctionFilter::new(|_, _| FilterResult::Keep)),
+                    EncodeFilter::Whitelist(vec![
+                        WhitelistSelector::Key("a".into()),
+                        WhitelistSelector::Key("b".into()),
+                    ]),
+                    EncodeFilter::Function(FunctionFilter::new(|prefix, _| {
+                        if prefix == "a" {
+                            FilterResult::Replace(Value::Object([("b".into(), deep_list())].into()))
+                        } else {
+                            FilterResult::Keep
+                        }
+                    })),
+                ] {
+                    let o = EncodeOptions::new()
+                        .with_list_format(ListFormat::Comma)
+                        .with_filter(Some(filter))
+                        .with_max_depth(Some(0));
+                    assert!(encode(&root, &o).unwrap_err().is_depth_exceeded());
+                }
+            })
+            .unwrap()
+            .join()
+            .unwrap()
+    });
+}
+
+#[test]
+fn filter_owned_children_keep_traversal_order_and_borrowed_whitelist_can_repeat() {
+    let replace = FunctionFilter::new(|key, _| {
+        if key == "a" {
+            FilterResult::Replace(to_value(&json!({"b":[1,2],"c":"3","d":4})))
+        } else {
+            FilterResult::Keep
+        }
+    });
+    let o = EncodeOptions::new()
+        .with_encode(false)
+        .with_filter(Some(EncodeFilter::Function(replace)));
+    assert_encodes(json!({"a":0}), &o, "a[b][0]=1&a[b][1]=2&a[c]=3&a[d]=4");
+    let o = EncodeOptions::new()
+        .with_encode(false)
+        .with_whitelist(Some(vec![
+            WhitelistSelector::Key("a".into()),
+            WhitelistSelector::Index(0),
+            WhitelistSelector::Index(0),
+        ]));
+    assert_encodes(json!({"a":[1]}), &o, "a[0]=1&a[0]=1");
+}

@@ -66,7 +66,7 @@ pub(super) fn encode_node_hot(
                         }
                     }
                     Value::Array(items) if matches!(options.list_format, ListFormat::Comma) => {
-                        for part in encode_comma_array(items, &frame.path, options) {
+                        for part in encode_comma_array(items, &frame.path, options, frame.depth)? {
                             emit_part(body, has_parts, &options.delimiter, &part);
                         }
                     }

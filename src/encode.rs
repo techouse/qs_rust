@@ -17,7 +17,9 @@ use self::iterative::encode_node_hot;
 use self::scalar::encoded_dot_escape;
 
 #[cfg(test)]
-use self::comma::encode_comma_array;
+fn encode_comma_array(items: &[Value], path: &KeyPathNode, options: &EncodeOptions) -> Vec<String> {
+    comma::encode_comma_array(items, path, options, 0).unwrap()
+}
 #[cfg(test)]
 use self::scalar::{
     encode_key_only_fragment, encoded_scalar_text, percent_encode_bytes, percent_encode_latin1,
@@ -55,13 +57,10 @@ pub fn encode(value: &Value, options: &EncodeOptions) -> Result<String, EncodeEr
     let mut body = String::new();
     let mut has_parts = false;
 
-    match root {
-        EncodeInput::Omitted => return Ok(String::new()),
-        EncodeInput::Borrowed(root) => {
-            append_root_output(root, options, &mut body, &mut has_parts)?
-        }
-        EncodeInput::Owned(root) => append_root_output(&root, options, &mut body, &mut has_parts)?,
-    }
+    let Some(root) = root.as_value() else {
+        return Ok(String::new());
+    };
+    append_root_output(root, options, &mut body, &mut has_parts)?;
 
     if !has_parts || body.is_empty() {
         return Ok(String::new());
