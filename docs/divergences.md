@@ -1,6 +1,6 @@
 # Divergence Matrix
 
-`qs_rust` uses Node `qs` `6.17.1` as the baseline for shared public query-string semantics, while tracking sibling-port behavior explicitly in three buckets:
+`qs_rust` uses Node `qs` `6.17.2` as the baseline for shared public query-string semantics, while tracking sibling-port behavior explicitly in three buckets:
 
 - `shared-port default`: Rust adopts the sibling-port extension or fix directly.
 - `Node-compatible default`: Rust intentionally keeps Node behavior even when another port diverges.
@@ -18,7 +18,7 @@
 | Out-of-range (`> 0x10FFFF`) and lone-surrogate numeric entities in `interpret_numeric_entities` (Decision A, supersedes D4) | Node-compatible default (`qs` 6.17.2) | Decoded as U+FFFD, with bounded ASCII digit parsing and saturating arithmetic so a very long digit run cannot overflow; a high and a low surrogate entity written next to each other combine into one code point; astral `0x10000..=0x10FFFF` decode normally | `tests/divergences.rs`, `src/decode/tests/scalar_helpers.rs`, `tests/node_6_17_2.rs` |
 | `Format::Whatwg` under `Charset::Iso88591` (Decision D7) | Node-compatible default (`qs` 6.17.2) | Latin-1 output is JavaScript's `escape` for every format, as in Node: `*`, `@` and `/` stay literal, `~`, `(` and `)` are escaped, a space is `+` for `Rfc1738`/`Whatwg`, and each code point outside Latin-1 is one numeric entity (`&#128512;`). Before the `qs` 6.17.2 alignment the Latin-1 output followed the UTF-8 format rules instead. UTF-8 `Format::Whatwg` matches `URLSearchParams` byte-for-byte for equivalent flat string pairs. | `tests/divergences.rs`, `src/encode/tests/helpers.rs`, `tests/parity_encode.rs` |
 | Canonical numeric bracket/overflow/conflict indices at or above `2^53` (Decision D9) | Shared-port default | Capped at `MAX_SAFE_ARRAY_INDEX = 9_007_199_254_740_991` (`2^53 - 1`) with checked `u64` arithmetic, lazy generated-index provenance, and occupied-key skipping; avoids JS IEEE-754 precision-loss overwrite at `2^53` | `tests/divergences.rs`, `tests/regressions.rs`, `src/merge/tests.rs` |
-| Internal `Node::Undefined` hole representation | Rust internal model | Internal `Node::Undefined` represents sparse holes during merge without a separate JS own-`undefined` property distinction; scalar-first sparse array merges (`a=s&a[1]=x`) and empty-bracket combines (`a[][1]=w`) preserve holes before `list_limit` checks identically to Node `qs` `6.17.1` | `tests/divergences.rs`, `tests/regressions.rs`, `src/merge/tests.rs` |
+| Internal `Node::Undefined` hole representation | Rust internal model | Internal `Node::Undefined` represents sparse holes during merge without a separate JS own-`undefined` property distinction; scalar-first sparse array merges (`a=s&a[1]=x`) and empty-bracket combines (`a[][1]=w`) preserve holes before `list_limit` checks identically to Node `qs` `6.17.2` | `tests/divergences.rs`, `tests/regressions.rs`, `src/merge/tests.rs` |
 | `encode_dot_in_keys = true` / `decode_dot_in_keys = true` with `allow_dots = false` | Rust option invariant | Explicitly rejected by option validation (`allow_dots` is auto-enabled by the dot-in-keys builder) | `src/options/encode/tests.rs`, `tests/regressions.rs` |
 | `ListFormat::Comma` with `EncodeFilter::Whitelist` and `sort`/`sorter` | Shared-port default | Preserves whitelist selector order (e.g. `[Index(2), Index(0)]` → `a=z,x`) without sorting, while non-comma formats sort stringified array indices | `tests/divergences.rs`, `src/encode/tests/filters.rs` |
 | Encode-side function filtering without a public `Undefined` value | Shared-port default | Added as `EncodeFilter::Function` + `FilterResult` | `tests/divergences.rs`, `src/encode/tests/filters.rs` |
@@ -31,7 +31,7 @@
 
 ## Notes
 
-- Node `qs` `6.17.1` is the semantic baseline for shared public behavior, while the C# port remains the architectural reference for internal design choices. Other sibling ports are informative only.
+- Node `qs` `6.17.2` is the semantic baseline for shared public behavior, while the C# port remains the architectural reference for internal design choices. Other sibling ports are informative only.
 - The public contract is the re-exported surface from `src/lib.rs` together with the intentional boundaries recorded in this matrix and the support/stability policy in `README.md`.
 - Public enum `#[non_exhaustive]` policy (`2.0.0`):
   - Marked `#[non_exhaustive]` (8): `DecodeError`, `EncodeError`, `TemporalValueError` (extensible error taxonomies), plus `Format`, `ListFormat`, `Duplicates`, `SortMode`, and `TemporalValue` (extensible configuration/value enums so future variants such as additional formats or temporal kinds remain semver-compatible).

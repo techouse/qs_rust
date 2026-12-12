@@ -1,5 +1,5 @@
 //! Floats are written like JavaScript `String(x)`. Expected values come from
-//! Node qs 6.17.1 `stringify`.
+//! Node qs 6.17.2 `stringify`.
 
 use qs_rust::{EncodeOptions, ListFormat, Value, encode};
 
