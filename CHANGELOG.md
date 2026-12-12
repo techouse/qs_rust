@@ -17,6 +17,7 @@ Aligns decode with Node `qs` `6.17.2`.
 * [FIX] **(wire change, `Charset::Iso88591` only)** encode Latin-1 like Node does, with JavaScript's `escape`: `*`, `@` and `/` are written literally, `~`, `(` and `)` are always escaped (including `(` and `)` under `Format::Rfc1738`), and a space is `+` for `Rfc1738`/`Whatwg`. Code points outside Latin-1 are still one numeric entity each
 * [FIX] apply the `Rfc1738`/`Whatwg` space rule to text that is not encoded (`encode = false`, or keys under `encode_values_only`): a `%20` in it is written as `+`, as in Node
 * [FIX] keep the dot of an empty key segment with `allow_dots` (`{"a": {"": 1}}` is `a.=1`, not `a=1`)
+* [FIX] join a nested list inside a `ListFormat::Comma` list without recursing, so a deeply nested one no longer overflows the stack
 * [PERF] combine duplicate keys and `[]` pushes in linear time: each value was appended to a fresh copy of the list, so decoding grew with the square of the parameter count
 * [PERF] decode indexed, reversed, sparse and nested list keys (`a[0]=…&a[1]=…`, `a[i][j]`) in about linear time: each part built and walked a slot for every index below its own, so decoding grew with the square of the parameter count when `list_limit` was raised
 

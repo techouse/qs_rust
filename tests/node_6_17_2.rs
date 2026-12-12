@@ -3,9 +3,12 @@
 //! Every expectation was recorded from `qs@6.17.2` itself, so none of these tests needs Node at
 //! run time. The Node-backed parity suites cover the same ground against the installed fixture.
 
+use std::sync::{Arc, Mutex};
+
 use qs_rust::{
-    Charset, DecodeOptions, Delimiter, Duplicates, EncodeOptions, Format, ListFormat, Value,
-    decode, decode_pairs, encode,
+    Charset, DecodeDecoder, DecodeOptions, Delimiter, Duplicates, EncodeFilter, EncodeOptions,
+    EncodeToken, EncodeTokenEncoder, FilterResult, Format, FunctionFilter, ListFormat, Value,
+    WhitelistSelector, decode, decode_pairs, encode,
 };
 use serde_json::{Value as Json, json};
 
@@ -1389,6 +1392,175 @@ mod upstream_cases {
                 .with_comma(true)
                 .with_throw_on_limit_exceeded(true),
             json!({"a":["x","y"]}),
+        );
+    }
+}
+
+/// Hazards that independent reviews of other ports turned up, checked against `qs` 6.17.2.
+mod cross_port_hazards {
+    use super::*;
+
+    fn comma() -> EncodeOptions {
+        EncodeOptions::new().with_list_format(ListFormat::Comma)
+    }
+
+    fn replace_strings() -> EncodeFilter {
+        EncodeFilter::Function(FunctionFilter::new(|_, value| match value {
+            Value::String(_) => FilterResult::Replace(Value::String("new value&b=evil".to_owned())),
+            _ => FilterResult::Keep,
+        }))
+    }
+
+    #[test]
+    fn a_comma_filter_replacement_is_encoded() {
+        for encode_values_only in [false, true] {
+            let options = comma()
+                .with_filter(Some(replace_strings()))
+                .with_encode_values_only(encode_values_only);
+            assert_encodes(json!({"a": ["x"]}), &options, "a=new%20value%26b%3Devil");
+            // Rust filters each element, where Node filters the joined text once.
+            assert_encodes(
+                json!({"a": ["x", "y"]}),
+                &options,
+                "a=new%20value%26b%3Devil,new%20value%26b%3Devil",
+            );
+        }
+    }
+
+    #[test]
+    fn nested_comma_lists_are_joined_then_encoded() {
+        assert_encodes(json!({"a": [["x", "y"], "z"]}), &comma(), "a=x%2Cy,z");
+        assert_encodes(json!({"a": [["x", []], "y", [[]]]}), &comma(), "a=x%2C,y,");
+        assert_encodes(
+            json!({"a": [["x", null, ["p q"]], "z"]}),
+            &comma().with_encode_values_only(true),
+            "a=x%2C%2Cp%20q,z",
+        );
+    }
+
+    #[test]
+    fn a_deeply_nested_comma_list_does_not_exhaust_the_stack() {
+        let mut list = Value::String("x".to_owned());
+        for _ in 0..5_000 {
+            list = Value::Array(vec![list]);
+        }
+        let root = Value::Object([("a".to_owned(), list)].into());
+
+        let encoded = std::thread::scope(|scope| {
+            std::thread::Builder::new()
+                .stack_size(128 * 1024)
+                .spawn_scoped(scope, || encode(&root, &comma()).unwrap())
+                .unwrap()
+                .join()
+                .unwrap()
+        });
+
+        assert_eq!(encoded, "a=x");
+    }
+
+    #[test]
+    fn empty_brackets_after_an_overflowed_index_fill_the_free_slots_in_order() {
+        for strict_merge in [true, false] {
+            let options = DecodeOptions::new()
+                .with_list_limit(2)
+                .with_strict_merge(strict_merge);
+            assert_decodes(
+                "a[1]=x&a[]=A&a[]=B&a[]=C",
+                &options,
+                json!({"a": {"0": "A", "1": "x", "2": "B", "3": "C"}}),
+            );
+            assert_decodes(
+                "a[2]=x&a[]=A&a[]=B&a[]=C",
+                &options,
+                json!({"a": {"0": "A", "1": "B", "2": "x", "3": "C"}}),
+            );
+        }
+    }
+
+    #[test]
+    fn sparse_lists_leave_no_internal_values_behind() {
+        let options = DecodeOptions::new()
+            .with_list_limit(1_000)
+            .with_decoder(Some(DecodeDecoder::new(|input, _, _| input.to_owned())));
+        assert_decodes(
+            "a[500]=y&a[2]=x&b[0][900]=z",
+            &options,
+            json!({"a": ["x", "y"], "b": [["z"]]}),
+        );
+
+        let decoded = decode("a[3]=x", &options.with_allow_sparse_lists(true)).unwrap();
+        let hole = Value::Null;
+        assert_eq!(
+            decoded.get("a"),
+            Some(&Value::Array(vec![
+                hole.clone(),
+                hole.clone(),
+                hole,
+                Value::String("x".to_owned()),
+            ]))
+        );
+    }
+
+    #[test]
+    fn a_comma_encoder_sees_each_element_with_its_own_type() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let capture = Arc::clone(&seen);
+        let encoder = EncodeTokenEncoder::new(move |token, _, _| match token {
+            EncodeToken::Key(key) => key.to_owned(),
+            EncodeToken::Value(value) => {
+                capture.lock().unwrap().push(value.clone());
+                "v".to_owned()
+            }
+            EncodeToken::TextValue(text) => panic!("unexpected text token {text:?}"),
+        });
+        let elements = vec![
+            Value::I64(1),
+            Value::Bool(true),
+            Value::Null,
+            Value::Array(vec![Value::F64(1.5)]),
+        ];
+        let root = Value::Object([("a".to_owned(), Value::Array(elements.clone()))].into());
+
+        encode(&root, &comma().with_encoder(Some(encoder))).unwrap();
+
+        let mut expected = elements;
+        expected.remove(2);
+        assert_eq!(*seen.lock().unwrap(), expected);
+    }
+
+    #[test]
+    fn an_empty_result_has_no_prefix_or_sentinel() {
+        let options = EncodeOptions::new()
+            .with_add_query_prefix(true)
+            .with_charset_sentinel(true);
+
+        for value in [json!({}), json!([]), json!({"a": []}), json!({"a": {}})] {
+            assert_encodes(value, &options, "");
+        }
+        let skipping = options.clone().with_skip_nulls(true);
+        assert_encodes(json!({"a": null}), &skipping, "");
+        assert_encodes(json!({"a": {"b": {"c": null}}}), &skipping, "");
+        for list_format in [ListFormat::Comma, ListFormat::Repeat, ListFormat::Indices] {
+            let skipping = skipping.clone().with_list_format(list_format);
+            assert_encodes(json!({"a": [null]}), &skipping, "");
+        }
+
+        let unlisted = options
+            .clone()
+            .with_whitelist(Some(vec![WhitelistSelector::Key("nope".to_owned())]));
+        assert_encodes(json!({"a": 1}), &unlisted, "");
+
+        let omit_below_root = FunctionFilter::new(|prefix, _| {
+            if prefix.is_empty() {
+                FilterResult::Keep
+            } else {
+                FilterResult::Omit
+            }
+        });
+        assert_encodes(
+            json!({"a": 1, "b": [2]}),
+            &options.with_filter(Some(EncodeFilter::Function(omit_below_root))),
+            "",
         );
     }
 }

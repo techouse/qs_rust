@@ -12,7 +12,7 @@
 
 use std::time::{Duration, Instant};
 
-use qs_rust::{DecodeOptions, decode};
+use qs_rust::{DecodeDecoder, DecodeOptions, decode};
 
 type Part = fn(usize) -> String;
 
@@ -31,7 +31,7 @@ fn best_of_five(query: &str, options: &DecodeOptions) -> Duration {
 #[test]
 #[ignore = "timing-based; run in release with --ignored"]
 fn decode_time_grows_about_linearly_with_the_parameter_count() {
-    let workloads: [(&str, Part); 6] = [
+    let workloads: [(&str, Part); 8] = [
         ("duplicates", |index| format!("a={index}")),
         ("brackets push", |index| format!("a[]={index}")),
         ("indexed", |index| format!("a[{index}]={index}")),
@@ -42,19 +42,33 @@ fn decode_time_grows_about_linearly_with_the_parameter_count() {
         ("nested", |index| {
             format!("a[{}][{}]={index}", index / 2, index % 2)
         }),
+        ("nested sparse, two writes", |index| {
+            let slot = if index % 2 == 0 { 1_000_000 } else { 1 };
+            format!("a[k{}][{slot}]={index}", index / 2)
+        }),
+        ("one nested sparse list", |index| {
+            format!("a[0][{}]={index}", index * 100)
+        }),
     ];
     let options = DecodeOptions::new()
         .with_parameter_limit(usize::MAX)
         .with_list_limit(10_000_000);
 
-    for (name, part) in workloads {
-        let query = |count: usize| (0..count).map(part).collect::<Vec<_>>().join("&");
-        let small = best_of_five(&query(4_000), &options);
-        let large = best_of_five(&query(16_000), &options);
-        let ratio = large.as_secs_f64() / small.as_secs_f64();
-        assert!(
-            ratio < 10.0,
-            "{name}: 4x the parameters took {ratio:.1}x as long ({small:?} -> {large:?})"
-        );
+    let custom = options
+        .clone()
+        .with_decoder(Some(DecodeDecoder::new(|input, _, _| input.to_owned())));
+
+    for (decoder, options) in [("default", &options), ("custom", &custom)] {
+        for (name, part) in workloads {
+            let query = |count: usize| (0..count).map(part).collect::<Vec<_>>().join("&");
+            let small = best_of_five(&query(4_000), options);
+            let large = best_of_five(&query(16_000), options);
+            let ratio = large.as_secs_f64() / small.as_secs_f64();
+            assert!(
+                ratio < 10.0,
+                "{name} ({decoder} decoder): 4x the parameters took {ratio:.1}x as long \
+                 ({small:?} -> {large:?})"
+            );
+        }
     }
 }

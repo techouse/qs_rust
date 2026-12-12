@@ -159,14 +159,33 @@ fn decode_bytes(bytes: &[u8], charset: Charset) -> String {
 
 pub(super) fn plain_string_for_comma(value: &Value, options: &EncodeOptions) -> String {
     match value {
-        Value::Array(values) => values
-            .iter()
-            .map(|value| plain_string_for_comma(value, options))
-            .collect::<Vec<_>>()
-            .join(","),
+        Value::Array(values) => join_nested_list(values, options),
         Value::Object(_) => "[object Object]".to_owned(),
         _ => plain_scalar_text(value, options).unwrap_or_default(),
     }
+}
+
+/// Joins a list with `,` the way JavaScript stringifies nested arrays, without recursing, so a
+/// deeply nested list cannot exhaust the stack.
+fn join_nested_list(values: &[Value], options: &EncodeOptions) -> String {
+    let mut output = String::new();
+    let mut stack = vec![values.iter().enumerate()];
+
+    while let Some(items) = stack.last_mut() {
+        let Some((index, value)) = items.next() else {
+            stack.pop();
+            continue;
+        };
+        if index > 0 {
+            output.push(',');
+        }
+        match value {
+            Value::Array(nested) => stack.push(nested.iter().enumerate()),
+            _ => output.push_str(&plain_string_for_comma(value, options)),
+        }
+    }
+
+    output
 }
 
 pub(super) fn scalar_is_null_like(value: &Value, options: &EncodeOptions) -> bool {
@@ -184,12 +203,7 @@ pub(super) fn encoded_scalar_text(value: &Value, options: &EncodeOptions) -> Opt
             let text = plain_temporal_text(temporal, options)?;
             Some(encoded_text_token(&text, options))
         }
-        Value::Array(values) => values
-            .iter()
-            .map(|value| plain_string_for_comma(value, options))
-            .collect::<Vec<_>>()
-            .join(",")
-            .into(),
+        Value::Array(values) => Some(join_nested_list(values, options)),
         Value::Object(_) => Some("[object Object]".to_owned()),
         _ => Some(value_token_text(value, options)),
     }
@@ -223,13 +237,7 @@ pub(super) fn plain_scalar_text(value: &Value, options: &EncodeOptions) -> Optio
         Value::String(text) => Some(text.clone()),
         Value::Temporal(temporal) => plain_temporal_text(temporal, options),
         Value::Bytes(bytes) => Some(decode_bytes(bytes, options.charset)),
-        Value::Array(values) => Some(
-            values
-                .iter()
-                .map(|value| plain_string_for_comma(value, options))
-                .collect::<Vec<_>>()
-                .join(","),
-        ),
+        Value::Array(values) => Some(join_nested_list(values, options)),
         Value::Object(_) => Some("[object Object]".to_owned()),
     }
 }
