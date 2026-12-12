@@ -273,3 +273,78 @@ fn temporal_values_in_nested_comma_lists_use_the_serializer() {
         "at=when%20it%20was%2Cp%20q,when%20it%20was"
     );
 }
+
+#[test]
+fn each_temporal_is_resolved_once_even_when_the_serializer_changes_its_answer() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    for filtered in [false, true] {
+        for values_only in [false, true] {
+            for (value, expected) in [
+                (Value::Array(vec![temporal_value()]), "at=t1"),
+                (temporal_value(), "at=t1"),
+                (
+                    Value::Array(vec![
+                        temporal_value(),
+                        Value::Array(vec![temporal_value()]),
+                        temporal_value(),
+                        temporal_value(),
+                    ]),
+                    "at=t1,t2,t3,",
+                ),
+            ] {
+                let calls = Arc::new(AtomicUsize::new(0));
+                let count = calls.clone();
+                let mut options = EncodeOptions::new()
+                    .with_list_format(ListFormat::Comma)
+                    .with_encode_values_only(values_only)
+                    .with_temporal_serializer(Some(TemporalSerializer::new(move |_| {
+                        let n = count.fetch_add(1, Ordering::Relaxed) + 1;
+                        (n != 4).then(|| format!("t{n}"))
+                    })));
+                if filtered {
+                    options = options.with_filter(Some(EncodeFilter::Function(
+                        FunctionFilter::new(|_, _| FilterResult::Keep),
+                    )));
+                }
+                let input = Value::Object([("at".into(), value)].into());
+                assert_eq!(encode(&input, &options).unwrap(), expected);
+                assert_eq!(
+                    calls.load(Ordering::Relaxed),
+                    expected.matches(',').count() + 1
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn comma_encoder_gets_typed_values_and_serialized_text_before_the_key() {
+    use std::sync::{Arc, Mutex};
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let seen = calls.clone();
+    let options = EncodeOptions::new()
+        .with_list_format(ListFormat::Comma)
+        .with_temporal_serializer(Some(TemporalSerializer::new(|_| Some("today".into()))))
+        .with_encoder(Some(EncodeTokenEncoder::new(move |token, _, _| {
+            let text = match token {
+                EncodeToken::Value(Value::I64(1)) => "one",
+                EncodeToken::TextValue("today") => "date",
+                EncodeToken::Key("a") => "a",
+                other => panic!("unexpected {other:?}"),
+            };
+            seen.lock().unwrap().push(text);
+            text.into()
+        })));
+    let input = Value::Object(
+        [(
+            "a".into(),
+            Value::Array(vec![Value::I64(1), Value::Null, temporal_value()]),
+        )]
+        .into(),
+    );
+    assert_eq!(encode(&input, &options).unwrap(), "a=one,,date");
+    assert_eq!(*calls.lock().unwrap(), ["one", "date", "a"]);
+}

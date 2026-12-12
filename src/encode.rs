@@ -21,7 +21,7 @@ use self::comma::encode_comma_array;
 #[cfg(test)]
 use self::scalar::{
     encode_key_only_fragment, encoded_scalar_text, percent_encode_bytes, percent_encode_latin1,
-    plain_scalar_text, plain_string_for_comma, scalar_is_null_like,
+    plain_scalar_text, plain_string_for_comma,
 };
 
 /// Encodes a [`Value`] tree into a query string.

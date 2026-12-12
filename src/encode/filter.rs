@@ -5,7 +5,7 @@ use crate::key_path::KeyPathNode;
 use crate::options::{EncodeFilter, EncodeOptions, FilterResult, ListFormat};
 use crate::value::Value;
 
-use super::comma::encode_comma_array_controlled;
+use super::comma::encode_comma_array;
 use super::fast_path::try_encode_linear_map_chain;
 use super::iterative::{ChildKey, EncodePhase};
 use super::scalar::{encode_scalar_leaf, filter_prefix, finalize_empty_list_key};
@@ -86,7 +86,7 @@ pub(super) fn encode_node_filtered<'a>(
                         );
                     }
                     Value::Array(items) if matches!(options.list_format, ListFormat::Comma) => {
-                        let parts = encode_comma_array_controlled(items, &frame.path, options);
+                        let parts = encode_comma_array(items, &frame.path, options);
                         last_result = Some(parts);
                     }
                     Value::Array(items) => {

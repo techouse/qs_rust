@@ -2,9 +2,8 @@ use std::sync::{Arc, Mutex};
 
 use super::{
     Charset, EncodeOptions, EncodeToken, EncodeTokenEncoder, Format, Ordering, Sorter, Value,
-    WhitelistSelector, encode, encode_comma_array, encode_comma_array_controlled,
-    encode_key_only_fragment, encoded_dot_escape, escape_dots_in_materialized_path,
-    percent_encode_bytes, percent_encode_latin1,
+    WhitelistSelector, encode, encode_comma_array, encode_key_only_fragment, encoded_dot_escape,
+    escape_dots_in_materialized_path, percent_encode_bytes, percent_encode_latin1,
 };
 use crate::options::ListFormat;
 
@@ -166,16 +165,13 @@ fn controlled_comma_arrays_cover_empty_inputs_and_out_of_range_whitelists() {
         .with_encode(false)
         .with_list_format(ListFormat::Comma);
 
+    assert_eq!(encode_comma_array(&[], &path, &base), Vec::<String>::new());
     assert_eq!(
-        encode_comma_array_controlled(&[], &path, &base),
-        Vec::<String>::new()
-    );
-    assert_eq!(
-        encode_comma_array_controlled(&[], &path, &base.clone().with_allow_empty_lists(true)),
+        encode_comma_array(&[], &path, &base.clone().with_allow_empty_lists(true)),
         vec!["letters[]".to_owned()]
     );
     assert_eq!(
-        encode_comma_array_controlled(
+        encode_comma_array(
             &[Value::String("kept".to_owned())],
             &path,
             &base
@@ -196,11 +192,11 @@ fn controlled_comma_arrays_can_compact_or_strictify_nulls() {
         .with_whitelist(Some(vec![WhitelistSelector::Index(0)]));
 
     assert_eq!(
-        encode_comma_array_controlled(&items, &path, &base.clone().with_comma_compact_nulls(true),),
+        encode_comma_array(&items, &path, &base.clone().with_comma_compact_nulls(true),),
         Vec::<String>::new()
     );
     assert_eq!(
-        encode_comma_array_controlled(
+        encode_comma_array(
             &items,
             &path,
             &base
@@ -212,7 +208,7 @@ fn controlled_comma_arrays_can_compact_or_strictify_nulls() {
         Vec::<String>::new()
     );
     assert_eq!(
-        encode_comma_array_controlled(
+        encode_comma_array(
             &items,
             &path,
             &base
@@ -225,7 +221,7 @@ fn controlled_comma_arrays_can_compact_or_strictify_nulls() {
 
     let mixed_items = [Value::Null, Value::String(String::new())];
     assert_eq!(
-        encode_comma_array_controlled(
+        encode_comma_array(
             &mixed_items,
             &path,
             &EncodeOptions::new()
@@ -260,7 +256,7 @@ fn controlled_comma_arrays_join_selected_values_after_filtering() {
         ]));
 
     assert_eq!(
-        encode_comma_array_controlled(&items, &path, &options),
+        encode_comma_array(&items, &path, &options),
         vec!["letters[]=a b".to_owned()]
     );
 }
@@ -270,7 +266,7 @@ fn controlled_comma_arrays_encode_selected_values_only_with_custom_tokens() {
     let path = super::KeyPathNode::from_raw("letters");
     let seen = Arc::new(Mutex::new(Vec::new()));
     let capture = Arc::clone(&seen);
-    let parts = encode_comma_array_controlled(
+    let parts = encode_comma_array(
         &[Value::String("a b".to_owned())],
         &path,
         &EncodeOptions::new()

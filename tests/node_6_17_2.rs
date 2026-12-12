@@ -1721,3 +1721,23 @@ fn only_accepted_parts_affect_split_shape_charset_and_callbacks() {
         json!({"UTF8":"foo","utf8":"&#10003;","a":"%E9"}),
     );
 }
+
+#[test]
+fn comma_compaction_preserves_two_empty_strings() {
+    for filtered in [false, true] {
+        for skip in [false, true] {
+            let mut options = EncodeOptions::new()
+                .with_list_format(ListFormat::Comma)
+                .with_comma_compact_nulls(true)
+                .with_strict_null_handling(true)
+                .with_skip_nulls(skip);
+            if filtered {
+                options = options.with_filter(Some(EncodeFilter::Function(FunctionFilter::new(
+                    |_, _| FilterResult::Keep,
+                ))));
+            }
+            assert_encodes(json!({"a":[null,"",""]}), &options, "a=,");
+            assert_encodes(json!({"a":["","",null]}), &options, "a=,");
+        }
+    }
+}

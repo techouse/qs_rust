@@ -66,8 +66,11 @@ pub enum EncodeToken<'a> {
     Key(&'a str),
     /// A normal value from the dynamic [`Value`] tree.
     Value(&'a Value),
-    /// An already-stringified value token, such as a serialized temporal value. A comma list passes
-    /// each of its elements as its own [`EncodeToken::Value`] and joins the results.
+    /// An already-stringified value token, such as a serialized temporal value.
+    /// Comma lists send ordinary elements as [`EncodeToken::Value`] and serialized
+    /// temporals as [`EncodeToken::TextValue`] before the optional key token. Nulls
+    /// and temporals that serialize to `None` produce no token. The joined text
+    /// does not go through the callback again.
     TextValue(&'a str),
 }
 

@@ -630,8 +630,8 @@ Under `Charset::Utf8`, `Format::Whatwg` matches WHATWG `URLSearchParams`
 byte-for-byte when percent-encoding equivalent flat string pairs (while nested
 objects and arrays continue to use `qs` bracket/index syntax). Under
 `Charset::Iso88591`, `Format::Whatwg` follows the crate's Latin-1 byte-encoding
-and single code-point numeric-entity convention (matching `Format::Rfc3986` and
-`Format::Rfc1738`; see [docs/divergences.md](https://github.com/techouse/qs_rust/blob/main/docs/divergences.md)).
+and single code-point numeric-entity convention. It escapes `@` and `/` as
+`%40` and `%2F` (see [docs/divergences.md](https://github.com/techouse/qs_rust/blob/main/docs/divergences.md)).
 
 ## Customization
 
@@ -647,7 +647,7 @@ The callback-free convenience layer is also part of the public encode surface:
 
 ### Custom Decode, Filter, Sort, and Encode Hooks
 
-`EncodeTokenEncoder` receives explicit `EncodeToken::{Key, Value, TextValue}` variants so Rust callers can distinguish key-path tokens from normal values and already-stringified text such as serialized temporal values. With `ListFormat::Comma` the encoder sees each list element as its own `EncodeToken::Value`, and the elements are joined with a literal comma.
+`EncodeTokenEncoder` receives explicit `EncodeToken::{Key, Value, TextValue}` variants so Rust callers can distinguish key-path tokens from normal values and already-stringified text such as serialized temporal values. With `ListFormat::Comma`, the encoder receives retained elements in order before the key token (when enabled). Ordinary elements, including nested lists, use `EncodeToken::Value`. A temporal is serialized once and its text uses `EncodeToken::TextValue`. Nulls and temporals that serialize to `None` produce no value token. The encoder joins the results with literal commas without another callback.
 
 ```rust
 use qs_rust::{

@@ -10,22 +10,26 @@ pub(super) fn encode_scalar_leaf(
     key: &str,
     options: &EncodeOptions,
 ) -> Option<String> {
-    if scalar_is_null_like(node, options) {
+    let temporal = match node {
+        Value::Temporal(value) => plain_temporal_text(value, options),
+        _ => None,
+    };
+    if matches!(node, Value::Null | Value::Temporal(_)) && temporal.is_none() {
         if options.skip_nulls {
             return None;
         }
         if options.strict_null_handling {
             return Some(finalize_key_only_fragment(key, options));
         }
-        let key = finalize_key_path(key, options);
-        return Some(format!("{key}="));
+        return Some(format!("{}=", finalize_key_path(key, options)));
     }
 
     let key = finalize_key_path(key, options);
-    let value = encode_string_or_raw(
-        &encoded_scalar_text(node, options).expect("non-null scalar leaf should resolve"),
-        options,
-    );
+    let text = match temporal {
+        Some(text) => encoded_text_token(&text, options),
+        None => value_token_text(node, options),
+    };
+    let value = encode_string_or_raw(&text, options);
     Some(format!("{key}={value}"))
 }
 
@@ -191,14 +195,6 @@ fn join_nested_list(values: &[Value], options: &EncodeOptions) -> String {
     output
 }
 
-pub(super) fn scalar_is_null_like(value: &Value, options: &EncodeOptions) -> bool {
-    match value {
-        Value::Null => true,
-        Value::Temporal(temporal) => plain_temporal_text(temporal, options).is_none(),
-        _ => false,
-    }
-}
-
 pub(super) fn encoded_scalar_text(value: &Value, options: &EncodeOptions) -> Option<String> {
     match value {
         Value::Null => None,
@@ -206,8 +202,6 @@ pub(super) fn encoded_scalar_text(value: &Value, options: &EncodeOptions) -> Opt
             let text = plain_temporal_text(temporal, options)?;
             Some(encoded_text_token(&text, options))
         }
-        Value::Array(values) => Some(join_nested_list(values, options)),
-        Value::Object(_) => Some("[object Object]".to_owned()),
         _ => Some(value_token_text(value, options)),
     }
 }
