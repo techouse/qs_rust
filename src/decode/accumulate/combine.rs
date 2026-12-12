@@ -79,8 +79,9 @@ pub(in crate::decode) fn combine_with_limit(
         });
     }
 
-    let mut combined = Vec::new();
-    flatten_for_combine(current, &mut combined);
+    // Take the current list's own buffer, so appending a duplicate costs the values appended and not
+    // a copy of everything already collected.
+    let mut combined = into_combine_list(current);
 
     if let Node::OverflowObject {
         entries: next_entries,
@@ -141,6 +142,13 @@ fn append_overflow(
     offset.checked_add(source_max).ok_or_else(limit_error)
 }
 
+fn into_combine_list(node: Node) -> Vec<Node> {
+    match node {
+        Node::Array(items) | Node::ConflictArray(items) => items.into_vec(),
+        other => vec![other],
+    }
+}
+
 fn flatten_for_combine(node: Node, output: &mut Vec<Node>) {
     match node {
         Node::Array(items) | Node::ConflictArray(items) => output.extend(items.into_vec()),
@@ -148,25 +156,34 @@ fn flatten_for_combine(node: Node, output: &mut Vec<Node>) {
     }
 }
 
+/// Combines `next` into `current` in place, or leaves `current` untouched and returns `false` when
+/// the result would pass `list_limit`.
 pub(super) fn try_combine_direct_values(
-    current: &Value,
+    current: &mut Value,
     next: &Value,
     options: &DecodeOptions,
-) -> Result<Option<Value>, DecodeError> {
-    let mut combined = Vec::new();
-    flatten_value_for_combine(current.clone(), &mut combined);
-    flatten_value_for_combine(next.clone(), &mut combined);
-
-    if list_limit_overflow(combined.len() as u64, options)? {
-        Ok(None)
-    } else {
-        Ok(Some(Value::Array(combined)))
+) -> Result<bool, DecodeError> {
+    if list_limit_overflow(combined_len(current) + combined_len(next), options)? {
+        return Ok(false);
     }
+
+    if !matches!(current, Value::Array(_)) {
+        let first = std::mem::replace(current, Value::Null);
+        *current = Value::Array(vec![first]);
+    }
+    let Value::Array(items) = current else {
+        unreachable!("current was just made a list")
+    };
+    match next {
+        Value::Array(values) => items.extend_from_slice(values),
+        other => items.push(other.clone()),
+    }
+    Ok(true)
 }
 
-fn flatten_value_for_combine(value: Value, output: &mut Vec<Value>) {
+fn combined_len(value: &Value) -> u64 {
     match value {
-        Value::Array(items) => output.extend(items),
-        other => output.push(other),
+        Value::Array(items) => items.len() as u64,
+        _ => 1,
     }
 }

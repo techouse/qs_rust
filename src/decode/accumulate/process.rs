@@ -165,16 +165,15 @@ pub(in crate::decode) fn process_scanned_part_default_accumulator(
                                 current_length,
                             )? {
                                 DirectBuiltValue::Concrete(value) => {
-                                    match try_combine_direct_values(entry.get(), &value, options)? {
-                                        Some(combined) => {
-                                            *entry.get_mut() = combined;
-                                            DirectInsertOutcome::Done
-                                        }
-                                        None => DirectInsertOutcome::PromoteInsert {
+                                    if try_combine_direct_values(entry.get_mut(), &value, options)?
+                                    {
+                                        DirectInsertOutcome::Done
+                                    } else {
+                                        DirectInsertOutcome::PromoteInsert {
                                             key: entry.key().clone(),
                                             value: ParsedFlatValue::concrete(value),
                                             via_duplicates: true,
-                                        },
+                                        }
                                     }
                                 }
                                 DirectBuiltValue::Promote(value) => {
@@ -277,16 +276,14 @@ pub(in crate::decode) fn process_plain_part_default(
                         }
                         Duplicates::Combine => {
                             let value = build_plain_value(raw_value, options);
-                            match try_combine_direct_values(entry.get(), &value, options)? {
-                                Some(combined) => {
-                                    *entry.get_mut() = combined;
-                                    DirectInsertOutcome::Done
-                                }
-                                None => DirectInsertOutcome::PromoteInsert {
+                            if try_combine_direct_values(entry.get_mut(), &value, options)? {
+                                DirectInsertOutcome::Done
+                            } else {
+                                DirectInsertOutcome::PromoteInsert {
                                     key: entry.key().clone(),
                                     value: ParsedFlatValue::concrete(value),
                                     via_duplicates: true,
-                                },
+                                }
                             }
                         }
                     },
