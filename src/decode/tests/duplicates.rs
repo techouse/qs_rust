@@ -530,3 +530,22 @@ fn u16_zero_list_limit_and_duplicates_first_last_comma_semantics() {
             .is_list_limit_exceeded()
     );
 }
+
+#[test]
+fn combining_a_duplicate_reuses_the_list_buffer() {
+    // A structural guard for linear-time duplicate keys: appending must not copy the list.
+    let text = |value: &str| Node::scalar(Value::String(value.to_owned()));
+    let mut items = Vec::with_capacity(8);
+    items.extend([text("a"), text("b")]);
+    let buffer = items.as_ptr();
+
+    let combined = combine_with_limit(Node::array(items), text("c"), &DecodeOptions::new())
+        .expect("within the list limit");
+
+    let Node::Array(list) = combined else {
+        panic!("expected a list");
+    };
+    let items = list.into_vec();
+    assert_eq!(items, vec![text("a"), text("b"), text("c")]);
+    assert_eq!(items.as_ptr(), buffer, "the list was copied");
+}

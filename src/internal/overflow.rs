@@ -172,6 +172,15 @@ pub(crate) fn array_to_numeric_object(
     entries
 }
 
+/// A list's elements keyed by their indices, holes left out.
+pub(crate) fn numeric_object(items: ListItems) -> IndexMap<String, Node> {
+    items
+        .into_present()
+        .into_iter()
+        .map(|(index, item)| (index.to_string(), item))
+        .collect()
+}
+
 pub(crate) fn overflow_from_items(items: Vec<Node>) -> Node {
     let max_index = items.len().saturating_sub(1) as u64;
     let entries = array_to_numeric_object(items, false);
@@ -218,7 +227,12 @@ pub(crate) fn finalize_list_occupied(
     options: &DecodeOptions,
 ) -> Result<Node, DecodeError> {
     if items.len() > options.list_limit && list_limit_overflow(items.occupied() as u64, options)? {
-        Ok(overflow_from_items(items.into_vec()))
+        Ok(Node::OverflowObject {
+            max_index: items.len().saturating_sub(1) as u64,
+            entries: numeric_object(items),
+            generated_indices: None,
+            named: false,
+        })
     } else if is_conflict {
         Ok(Node::ConflictArray(items))
     } else {

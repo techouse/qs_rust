@@ -22,6 +22,18 @@ pub(in crate::decode) fn combine_with_limit(
         limit: options.list_limit,
     };
 
+    // `[]` around a list keeps that list, holes and all, without writing the holes out.
+    if let (Node::Array(current_items), Node::Array(next_items) | Node::ConflictArray(next_items)) =
+        (&current, &next)
+        && current_items.len() == 0
+        && !list_limit_overflow(next_items.len() as u64, options)?
+    {
+        return Ok(match next {
+            Node::ConflictArray(items) => Node::Array(items),
+            other => other,
+        });
+    }
+
     if let Node::OverflowObject {
         mut entries,
         mut max_index,

@@ -4,7 +4,7 @@ use std::collections::{HashSet, VecDeque};
 
 use indexmap::IndexMap;
 
-use crate::internal::node::Node;
+use crate::internal::node::{ListItems, Node};
 use crate::internal::overflow::parse_generated_index;
 use crate::value::{Object, Value};
 
@@ -65,12 +65,12 @@ pub(crate) fn compact(node: Node, allow_sparse_lists: bool) -> Node {
                         frame.phase = CompactPhase::ObjectIter;
                     }
                     Node::Array(items) => {
-                        frame.array_source = items.into_vec();
+                        frame.array_source = compact_source(items, frame.allow_sparse_lists);
                         frame.is_conflict_array = false;
                         frame.phase = CompactPhase::ArrayIter;
                     }
                     Node::ConflictArray(items) => {
-                        frame.array_source = items.into_vec();
+                        frame.array_source = compact_source(items, frame.allow_sparse_lists);
                         frame.is_conflict_array = true;
                         frame.phase = CompactPhase::ArrayIter;
                     }
@@ -166,6 +166,19 @@ pub(crate) fn compact(node: Node, allow_sparse_lists: bool) -> Node {
     }
 
     last_result.expect("compact root result missing")
+}
+
+/// The slots compaction has to visit: the holes only matter when they are kept.
+fn compact_source(items: ListItems, allow_sparse_lists: bool) -> Vec<Node> {
+    if allow_sparse_lists {
+        items.into_vec()
+    } else {
+        items
+            .into_present()
+            .into_iter()
+            .map(|(_, item)| item)
+            .collect()
+    }
 }
 
 /// Converts an internal node tree into the public ordered object shape used by

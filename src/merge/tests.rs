@@ -1439,7 +1439,9 @@ fn merge_treats_falsy_primitive_sources_as_values_to_merge() {
     else {
         panic!("expected a pair");
     };
-    assert!(matches!(pair.as_slice(), [_, Node::Value(Value::F64(nan))] if nan.is_nan()));
+    assert!(
+        matches!(pair.into_vec().as_slice(), [_, Node::Value(Value::F64(nan))] if nan.is_nan())
+    );
 
     // Empty arrays, objects, and byte slices are merged as well.
     assert_eq!(

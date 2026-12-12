@@ -142,7 +142,7 @@ fn direct_and_custom_builders_cover_suffix_and_null_paths() {
         ParsedFlatValue::Parsed {
             node: Node::Array(items),
             needs_compaction: true,
-        } if matches!(items.as_slice(), [Node::Array(_)])
+        } if matches!(items.clone().into_vec().as_slice(), [Node::Array(_)])
     ));
 }
 
