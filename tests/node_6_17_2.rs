@@ -1928,3 +1928,56 @@ fn whitelist_and_skip_nulls_encode_depth_matches_node() {
             .is_depth_exceeded()
     );
 }
+
+#[test]
+fn root_numeric_key_collisions_follow_js_object_keys_order() {
+    let defaults = DecodeOptions::new();
+    assert_decodes("[]=x&0=y", &defaults, json!({"0": ["y", "x"]}));
+    assert_decodes("0=y&[]=x", &defaults, json!({"0": ["y", "x"]}));
+    assert_decodes("[0]=x&0=y", &defaults, json!({"0": ["y", "x"]}));
+    assert_decodes("0=y&[0]=x", &defaults, json!({"0": ["y", "x"]}));
+    assert_decodes("[0][2]=x&0=y", &defaults, json!({"0": ["y", "x"]}));
+    assert_decodes(
+        "[4294967294]=x&4294967294=y",
+        &defaults,
+        json!({"4294967294": ["y", "x"]}),
+    );
+    assert_decodes(
+        "[4294967295]=x&4294967295=y",
+        &defaults,
+        json!({"4294967295": ["x", "y"]}),
+    );
+    assert_decodes("[01]=x&01=y", &defaults, json!({"01": ["x", "y"]}));
+    assert_decodes(
+        "[]=x&[]=z&1=y&0=w",
+        &defaults,
+        json!({"0": ["w", "x"], "1": ["y", "z"]}),
+    );
+    assert_decodes("[][b]=x&0=y", &defaults, json!({"0": ["y", {"b": "x"}]}));
+    assert_decodes(
+        "[0][2]=x&0=y",
+        &DecodeOptions::new().with_allow_sparse_lists(true),
+        json!({"0": ["y", null, null, "x"]}),
+    );
+    assert_decodes(
+        "[]=x&0=y",
+        &DecodeOptions::new().with_list_limit(1).with_comma(true),
+        json!({"0": {"0": "y", "1": "x"}}),
+    );
+    assert_decodes(
+        "[3]=&[0][1]=&[]=y",
+        &DecodeOptions::new().with_list_limit(2),
+        json!({"0": ["", "y"], "3": ""}),
+    );
+    assert_decodes(
+        "[]=x&[2]=&[]=x&[]=1,2,3",
+        &DecodeOptions::new().with_list_limit(2).with_comma(true),
+        json!({"0": "x", "1": "x", "2": {"0": "1", "1": "2", "2": "3", "3": ""}}),
+    );
+    assert_list_limit_error(
+        "[]=x&0=y",
+        &DecodeOptions::new()
+            .with_list_limit(1)
+            .with_throw_on_limit_exceeded(true),
+    );
+}
