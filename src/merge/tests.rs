@@ -18,6 +18,7 @@ fn merge_overflow_object_into_primitive_shifts_indices() {
         entries: [("0".to_owned(), scalar("b")), ("1".to_owned(), scalar("c"))].into(),
         max_index: 1,
         generated_indices: None,
+        named: false,
     };
 
     let merged = merge(scalar("a"), overflow, &DecodeOptions::new()).unwrap();
@@ -32,6 +33,7 @@ fn merge_overflow_object_into_primitive_shifts_indices() {
             .into(),
             max_index: 2,
             generated_indices: None,
+            named: false,
         }
     );
 }
@@ -46,6 +48,7 @@ fn merge_scalar_targets_shift_canonical_overflow_keys_but_preserve_noncanonical_
         .into(),
         max_index: 1,
         generated_indices: None,
+        named: false,
     };
 
     let merged = merge(scalar("a"), overflow, &DecodeOptions::new()).unwrap();
@@ -60,6 +63,7 @@ fn merge_scalar_targets_shift_canonical_overflow_keys_but_preserve_noncanonical_
             .into(),
             max_index: 2,
             generated_indices: None,
+            named: false,
         }
     );
 }
@@ -71,6 +75,7 @@ fn merge_overflow_preserves_noncanonical_keys_without_advancing_max_index() {
         entries: [("0".to_owned(), scalar("a")), ("1".to_owned(), scalar("b"))].into(),
         max_index: 1,
         generated_indices: None,
+        named: false,
     };
 
     let merged = merge(target, overflow, &DecodeOptions::new()).unwrap();
@@ -85,6 +90,7 @@ fn merge_overflow_preserves_noncanonical_keys_without_advancing_max_index() {
             .into(),
             max_index: 1,
             generated_indices: None,
+            named: true,
         }
     );
 }
@@ -116,6 +122,8 @@ fn merge_array_map_like_children_reuses_undefined_holes_before_appending() {
 #[test]
 fn merge_short_circuits_null_sources_and_undefined_targets() {
     let target = Node::Object([("field".to_owned(), scalar("value"))].into());
+    // `null` is a value to merge (6.17.2): strict merge pairs it with the object,
+    // and the legacy merge leaves the object as it is.
     assert_eq!(
         merge(
             target.clone(),
@@ -123,6 +131,19 @@ fn merge_short_circuits_null_sources_and_undefined_targets() {
             &DecodeOptions::new()
         )
         .unwrap(),
+        Node::conflict_array(vec![target.clone(), Node::scalar(Value::Null)])
+    );
+    assert_eq!(
+        merge(
+            target.clone(),
+            Node::scalar(Value::Null),
+            &DecodeOptions::new().with_strict_merge(false)
+        )
+        .unwrap(),
+        target
+    );
+    assert_eq!(
+        merge(target.clone(), Node::Undefined, &DecodeOptions::new()).unwrap(),
         target
     );
 
@@ -217,6 +238,7 @@ fn merge_overflow_objects_append_arrays_and_scalars() {
         entries: [("0".to_owned(), scalar("a"))].into(),
         max_index: 0,
         generated_indices: None,
+        named: false,
     };
     let merged_array = merge(
         overflow.clone(),
@@ -230,6 +252,7 @@ fn merge_overflow_objects_append_arrays_and_scalars() {
             entries: [("0".to_owned(), scalar("a")), ("1".to_owned(), scalar("b"))].into(),
             max_index: 1,
             generated_indices: None,
+            named: false,
         }
     );
 
@@ -240,6 +263,7 @@ fn merge_overflow_objects_append_arrays_and_scalars() {
             entries: [("0".to_owned(), scalar("a")), ("1".to_owned(), scalar("c"))].into(),
             max_index: 1,
             generated_indices: None,
+            named: false,
         }
     );
 }
@@ -255,30 +279,26 @@ fn merge_array_into_overflow_object_merges_colliding_numeric_keys() {
             .into(),
             max_index: 1,
             generated_indices: None,
+            named: false,
         },
         Node::array(vec![scalar("b")]),
         &DecodeOptions::new().with_list_limit(1),
     )
     .unwrap();
 
+    // an overflow object stands for a list, so a taken index appends after the highest
     assert_eq!(
         merged,
         Node::OverflowObject {
             entries: [
-                (
-                    "0".to_owned(),
-                    Node::OverflowObject {
-                        entries: [("0".to_owned(), scalar("a")), ("1".to_owned(), scalar("b"))]
-                            .into(),
-                        max_index: 1,
-                        generated_indices: None,
-                    },
-                ),
+                ("0".to_owned(), scalar("a")),
                 ("1".to_owned(), scalar("tail")),
+                ("2".to_owned(), scalar("b")),
             ]
             .into(),
-            max_index: 1,
+            max_index: 2,
             generated_indices: None,
+            named: false,
         }
     );
 }
@@ -291,6 +311,7 @@ fn merge_arrays_into_overflow_sources_track_max_indices() {
             entries: [("2".to_owned(), scalar("c"))].into(),
             max_index: 2,
             generated_indices: None,
+            named: false,
         },
         &DecodeOptions::new(),
     )
@@ -302,6 +323,7 @@ fn merge_arrays_into_overflow_sources_track_max_indices() {
             entries: [("0".to_owned(), scalar("a")), ("2".to_owned(), scalar("c"))].into(),
             max_index: 2,
             generated_indices: None,
+            named: false,
         }
     );
 }
@@ -310,6 +332,17 @@ fn merge_arrays_into_overflow_sources_track_max_indices() {
 fn merge_scalar_and_object_source_wraps_into_array() {
     let source = Node::Object([("field".to_owned(), scalar("value"))].into());
     let merged = merge(scalar("a"), source.clone(), &DecodeOptions::new()).unwrap();
+    assert_eq!(
+        merged,
+        Node::conflict_array(vec![scalar("a"), source.clone()])
+    );
+
+    let merged = merge(
+        scalar("a"),
+        source.clone(),
+        &DecodeOptions::new().with_strict_merge(false),
+    )
+    .unwrap();
     assert_eq!(merged, Node::array(vec![scalar("a"), source]));
 }
 
@@ -377,6 +410,7 @@ fn merge_helpers_recognize_containers_and_extract_entries() {
         entries: [("1".to_owned(), scalar("value"))].into(),
         max_index: 1,
         generated_indices: None,
+        named: false,
     });
     assert_eq!(
         overflow_entries.into_iter().collect::<Vec<_>>(),
@@ -421,6 +455,7 @@ fn merge_overflow_targets_ignore_undefined_sources() {
         entries: [("2".to_owned(), scalar("value"))].into(),
         max_index: 2,
         generated_indices: None,
+        named: false,
     };
 
     let merged = merge(target.clone(), Node::Undefined, &DecodeOptions::new()).unwrap();
@@ -456,6 +491,7 @@ fn merge_overflow_objects_with_plain_objects_track_max_indices_and_collisions() 
             .into(),
             max_index: 0,
             generated_indices: None,
+            named: false,
         },
         Node::Object(
             [
@@ -493,6 +529,7 @@ fn merge_overflow_objects_with_plain_objects_track_max_indices_and_collisions() 
             .into(),
             max_index: 1,
             generated_indices: None,
+            named: true,
         }
     );
 }
@@ -504,6 +541,7 @@ fn merge_overflow_objects_preserve_noncanonical_keys_from_other_overflows() {
             entries: [("0".to_owned(), scalar("a"))].into(),
             max_index: 0,
             generated_indices: None,
+            named: false,
         },
         Node::OverflowObject {
             entries: [
@@ -513,6 +551,7 @@ fn merge_overflow_objects_preserve_noncanonical_keys_from_other_overflows() {
             .into(),
             max_index: 5,
             generated_indices: None,
+            named: false,
         },
         &DecodeOptions::new(),
     )
@@ -529,6 +568,7 @@ fn merge_overflow_objects_preserve_noncanonical_keys_from_other_overflows() {
             .into(),
             max_index: 5,
             generated_indices: None,
+            named: true,
         }
     );
 }
@@ -562,6 +602,7 @@ fn merge_empty_array_targets_keep_overflow_metadata_when_sources_are_overflow_ma
             entries: [("2".to_owned(), scalar("c"))].into(),
             max_index: 2,
             generated_indices: None,
+            named: false,
         },
         &DecodeOptions::new(),
     )
@@ -573,6 +614,7 @@ fn merge_empty_array_targets_keep_overflow_metadata_when_sources_are_overflow_ma
             entries: [("2".to_owned(), scalar("c"))].into(),
             max_index: 2,
             generated_indices: None,
+            named: false,
         }
     );
 }
@@ -639,6 +681,7 @@ fn merge_array_and_scalar_over_limit_promotes_to_overflow_object() {
             entries: [("0".to_owned(), scalar("a")), ("1".to_owned(), scalar("b"))].into(),
             max_index: 1,
             generated_indices: None,
+            named: false,
         }
     );
 }
@@ -712,6 +755,7 @@ fn sparse_list_limit_counts_appends_filled_holes_and_merged_children() {
             .into(),
             max_index: 5,
             generated_indices: None,
+            named: false,
         }
     );
 }
@@ -731,6 +775,7 @@ fn merge_arrays_over_limit_promote_to_overflow_object() {
             entries: [("0".to_owned(), scalar("a")), ("1".to_owned(), scalar("b"))].into(),
             max_index: 1,
             generated_indices: None,
+            named: false,
         }
     );
 }
@@ -754,7 +799,7 @@ fn merge_map_like_arrays_enforce_limit_after_child_merges() {
         Node::OverflowObject {
             entries,
             max_index: 1,
-            generated_indices: None,
+            generated_indices: None, named: false,
         } if entries.len() == 2
             && matches!(entries.get("0"), Some(Node::Object(values)) if values.contains_key("left"))
             && matches!(entries.get("1"), Some(Node::Object(values)) if values.contains_key("right"))
@@ -791,6 +836,7 @@ fn merge_primitive_and_object_source_over_limit_promotes_to_overflow_object() {
             entries: [("0".to_owned(), scalar("root")), ("1".to_owned(), source)].into(),
             max_index: 1,
             generated_indices: None,
+            named: false,
         }
     );
 }
@@ -826,6 +872,7 @@ fn merge_two_element_colliding_pairs_enforce_list_limit_and_conflict_marking() {
             .into(),
             max_index: 1,
             generated_indices: None,
+            named: false,
         }
     );
 
@@ -861,6 +908,7 @@ fn merge_two_element_colliding_pairs_enforce_list_limit_and_conflict_marking() {
             entries: [("0".to_owned(), scalar("x")), ("1".to_owned(), scalar("y"))].into(),
             max_index: 1,
             generated_indices: None,
+            named: false,
         }
     );
 }
@@ -917,6 +965,7 @@ fn merge_conflict_lifecycle_and_overflow_precedence() {
         entries: [("21".to_owned(), scalar("overflow"))].into(),
         max_index: 21,
         generated_indices: None,
+        named: false,
     };
     let promoted = merge(step2, overflow, &opts).unwrap();
     assert_eq!(
@@ -935,6 +984,7 @@ fn merge_conflict_lifecycle_and_overflow_precedence() {
             .into(),
             max_index: 22,
             generated_indices: None,
+            named: true,
         }
     );
 }
@@ -1023,25 +1073,29 @@ fn merged_overflow_maps_keep_generated_indices_from_both_inputs() {
         entries: [(first.to_string(), scalar("left"))].into(),
         max_index: first,
         generated_indices: Some(HashSet::from([first])),
+        named: false,
     };
     let right = Node::OverflowObject {
         entries: [(second.to_string(), scalar("right"))].into(),
         max_index: second,
         generated_indices: Some(HashSet::from([second])),
+        named: false,
     };
     let merged = merge(left, right, &options).unwrap();
+    // without an index 0 the source keeps its indices (6.17.2)
     let shifted = merge(scalar("prefix"), merged, &options).unwrap();
     assert_eq!(
         shifted,
         Node::OverflowObject {
             entries: [
                 ("0".to_owned(), scalar("prefix")),
-                (second.to_string(), scalar("left")),
-                ((second + 1).to_string(), scalar("right")),
+                (first.to_string(), scalar("left")),
+                (second.to_string(), scalar("right")),
             ]
             .into(),
-            max_index: second + 1,
-            generated_indices: Some(HashSet::from([second, second + 1])),
+            max_index: second,
+            generated_indices: Some(HashSet::from([first, second])),
+            named: false,
         }
     );
 }
@@ -1060,6 +1114,7 @@ fn plain_map_merges_preserve_generated_slots_and_explicit_keys() {
         .into(),
         max_index: base,
         generated_indices: None,
+        named: false,
     };
     let target = merge(target, scalar("generated"), &options).unwrap();
     let target = merge(
@@ -1074,22 +1129,24 @@ fn plain_map_merges_preserve_generated_slots_and_explicit_keys() {
         &options,
     )
     .unwrap();
+    // without an index 0 the source keeps its indices (6.17.2)
     assert_eq!(
         merge(scalar("prefix"), target, &options).unwrap(),
         Node::OverflowObject {
             entries: [
                 ("0".to_owned(), scalar("prefix")),
-                ((base + 2).to_string(), scalar("canonical")),
+                (base.to_string(), scalar("canonical")),
                 ((base + 1).to_string(), scalar("explicit")),
                 (
-                    (base + 4).to_string(),
+                    (base + 2).to_string(),
                     Node::array(vec![scalar("generated"), scalar("merged")]),
                 ),
                 ((base + 3).to_string(), scalar("reserved")),
             ]
             .into(),
-            max_index: base + 4,
-            generated_indices: Some(HashSet::from([base + 2, base + 4])),
+            max_index: base + 2,
+            generated_indices: Some(HashSet::from([base + 2])),
+            named: true,
         }
     );
 }
@@ -1101,18 +1158,25 @@ fn overflow_at_the_last_u64_slot_returns_a_limit_error() {
     let max = u64::MAX;
     let options = DecodeOptions::new();
     let full = Node::OverflowObject {
-        entries: [(max.to_string(), scalar("last"))].into(),
+        entries: [
+            ("0".to_owned(), scalar("h")),
+            (max.to_string(), scalar("last")),
+        ]
+        .into(),
         max_index: max,
         generated_indices: Some(HashSet::from([max])),
+        named: false,
     };
     let occupied = Node::OverflowObject {
         entries: [
+            ("0".to_owned(), scalar("h")),
             ((max - 1).to_string(), scalar("generated")),
             (max.to_string(), scalar("explicit")),
         ]
         .into(),
         max_index: max - 1,
         generated_indices: Some(HashSet::from([max - 1])),
+        named: false,
     };
     for overflow in [full, occupied] {
         assert!(
@@ -1141,12 +1205,14 @@ fn merge_d9_overflow_occupied_key_append_then_shift_and_4301_digit_keys() {
     // Explicit key before shift: preserved verbatim while canonical key skips over it.
     let ov_explicit = Node::OverflowObject {
         entries: [
+            ("0".to_owned(), scalar("h")),
             (max_safe_key.clone(), scalar("x")),
             (next1.clone(), scalar("kept")),
         ]
         .into(),
         max_index: MAX_SAFE_ARRAY_INDEX,
         generated_indices: None,
+        named: false,
     };
     let shifted_explicit = merge(scalar("s"), ov_explicit, &opts).unwrap();
     assert_eq!(
@@ -1154,32 +1220,41 @@ fn merge_d9_overflow_occupied_key_append_then_shift_and_4301_digit_keys() {
         Node::OverflowObject {
             entries: [
                 ("0".to_owned(), scalar("s")),
+                ("1".to_owned(), scalar("h")),
                 (next2.clone(), scalar("x")),
                 (next1.clone(), scalar("kept")),
             ]
             .into(),
             max_index: MAX_SAFE_ARRAY_INDEX + 2,
             generated_indices: Some(HashSet::from([MAX_SAFE_ARRAY_INDEX + 2])),
+            named: false,
         }
     );
 
     // Append-then-shift: exact order preserved, zero swaps.
     let ov_base = Node::OverflowObject {
-        entries: [(max_safe_key.clone(), scalar("x"))].into(),
+        entries: [
+            ("0".to_owned(), scalar("h")),
+            (max_safe_key.clone(), scalar("x")),
+        ]
+        .into(),
         max_index: MAX_SAFE_ARRAY_INDEX,
         generated_indices: None,
+        named: false,
     };
     let ov_appended = merge(ov_base, scalar("y"), &opts).unwrap();
     assert_eq!(
         ov_appended,
         Node::OverflowObject {
             entries: [
+                ("0".to_owned(), scalar("h")),
                 (max_safe_key.clone(), scalar("x")),
                 (next1.clone(), scalar("y")),
             ]
             .into(),
             max_index: MAX_SAFE_ARRAY_INDEX + 1,
             generated_indices: Some(HashSet::from([MAX_SAFE_ARRAY_INDEX + 1])),
+            named: false,
         }
     );
     let shifted_appended = merge(scalar("s"), ov_appended, &opts).unwrap();
@@ -1188,6 +1263,7 @@ fn merge_d9_overflow_occupied_key_append_then_shift_and_4301_digit_keys() {
         Node::OverflowObject {
             entries: [
                 ("0".to_owned(), scalar("s")),
+                ("1".to_owned(), scalar("h")),
                 (next1.clone(), scalar("x")),
                 (next2.clone(), scalar("y")),
             ]
@@ -1197,6 +1273,7 @@ fn merge_d9_overflow_occupied_key_append_then_shift_and_4301_digit_keys() {
                 MAX_SAFE_ARRAY_INDEX + 1,
                 MAX_SAFE_ARRAY_INDEX + 2,
             ])),
+            named: false,
         }
     );
 
@@ -1204,12 +1281,14 @@ fn merge_d9_overflow_occupied_key_append_then_shift_and_4301_digit_keys() {
     let ov_exp_append = merge(
         Node::OverflowObject {
             entries: [
+                ("0".to_owned(), scalar("h")),
                 (max_safe_key.clone(), scalar("x")),
                 (next1.clone(), scalar("kept")),
             ]
             .into(),
             max_index: MAX_SAFE_ARRAY_INDEX,
             generated_indices: None,
+            named: false,
         },
         scalar("y"),
         &opts,
@@ -1221,13 +1300,14 @@ fn merge_d9_overflow_occupied_key_append_then_shift_and_4301_digit_keys() {
     };
     assert_eq!(
         entries.keys().map(String::as_str).collect::<Vec<_>>(),
-        ["0", next2.as_str(), next1.as_str(), next3.as_str()]
+        ["0", "1", next2.as_str(), next1.as_str(), next3.as_str()]
     );
     assert_eq!(
         shifted_exp_append,
         Node::OverflowObject {
             entries: [
                 ("0".to_owned(), scalar("s")),
+                ("1".to_owned(), scalar("h")),
                 (next2.clone(), scalar("x")),
                 (next1.clone(), scalar("kept")),
                 (next3.clone(), scalar("y")),
@@ -1238,6 +1318,7 @@ fn merge_d9_overflow_occupied_key_append_then_shift_and_4301_digit_keys() {
                 MAX_SAFE_ARRAY_INDEX + 2,
                 MAX_SAFE_ARRAY_INDEX + 3,
             ])),
+            named: false,
         }
     );
 
@@ -1245,12 +1326,14 @@ fn merge_d9_overflow_occupied_key_append_then_shift_and_4301_digit_keys() {
     let huge_key = format!("1{}", "0".repeat(4300));
     let ov_huge = Node::OverflowObject {
         entries: [
+            ("0".to_owned(), scalar("h")),
             (max_safe_key, scalar("x")),
             (huge_key.clone(), scalar("big")),
         ]
         .into(),
         max_index: MAX_SAFE_ARRAY_INDEX,
         generated_indices: None,
+        named: false,
     };
     let ov_huge_appended = merge(ov_huge, scalar("y"), &opts).unwrap();
     let ov_huge_shifted = merge(scalar("s"), ov_huge_appended, &opts).unwrap();
@@ -1259,6 +1342,7 @@ fn merge_d9_overflow_occupied_key_append_then_shift_and_4301_digit_keys() {
         Node::OverflowObject {
             entries: [
                 ("0".to_owned(), scalar("s")),
+                ("1".to_owned(), scalar("h")),
                 (next1, scalar("x")),
                 (huge_key, scalar("big")),
                 (next2, scalar("y")),
@@ -1269,15 +1353,21 @@ fn merge_d9_overflow_occupied_key_append_then_shift_and_4301_digit_keys() {
                 MAX_SAFE_ARRAY_INDEX + 1,
                 MAX_SAFE_ARRAY_INDEX + 2,
             ])),
+            named: false,
         }
     );
 
     // Lazy last_assigned_dest allows a valid final shift destination at u64::MAX without premature overflow.
     let near_u64_max = u64::MAX - 1;
     let ov_near_max = Node::OverflowObject {
-        entries: [(near_u64_max.to_string(), scalar("edge"))].into(),
+        entries: [
+            ("0".to_owned(), scalar("h")),
+            (near_u64_max.to_string(), scalar("edge")),
+        ]
+        .into(),
         max_index: near_u64_max,
         generated_indices: Some(HashSet::from([near_u64_max])),
+        named: false,
     };
     let shifted_to_max = merge(scalar("s"), ov_near_max, &opts).unwrap();
     assert_eq!(
@@ -1285,11 +1375,13 @@ fn merge_d9_overflow_occupied_key_append_then_shift_and_4301_digit_keys() {
         Node::OverflowObject {
             entries: [
                 ("0".to_owned(), scalar("s")),
+                ("1".to_owned(), scalar("h")),
                 (u64::MAX.to_string(), scalar("edge")),
             ]
             .into(),
             max_index: u64::MAX,
             generated_indices: Some(HashSet::from([u64::MAX])),
+            named: false,
         }
     );
 
@@ -1317,25 +1409,41 @@ fn merge_sparse_arrays_keep_object_fallback_when_list_parsing_is_disabled() {
 }
 
 #[test]
-fn merge_skips_falsy_primitive_sources_while_preserving_empty_containers() {
+fn merge_treats_falsy_primitive_sources_as_values_to_merge() {
     let opts = DecodeOptions::new();
     let target = scalar("kept");
 
+    // only `undefined` is the absence of a value (6.17.2)
+    assert_eq!(
+        merge(target.clone(), Node::Undefined, &opts).unwrap(),
+        target
+    );
+
     for falsy in [
-        Node::Undefined,
         Node::scalar(Value::Null),
         Node::scalar(Value::Bool(false)),
         Node::scalar(Value::I64(0)),
         Node::scalar(Value::U64(0)),
         Node::scalar(Value::F64(0.0)),
         Node::scalar(Value::F64(-0.0)),
-        Node::scalar(Value::F64(f64::NAN)),
         scalar(""),
     ] {
-        assert_eq!(merge(target.clone(), falsy, &opts).unwrap(), target);
+        assert_eq!(
+            merge(target.clone(), falsy.clone(), &opts).unwrap(),
+            Node::array(vec![target.clone(), falsy])
+        );
     }
 
-    // Empty arrays, objects, and byte slices are truthy in JS merge and must not be dropped.
+    let Node::Array(pair) =
+        merge(target.clone(), Node::scalar(Value::F64(f64::NAN)), &opts).unwrap()
+    else {
+        panic!("expected a pair");
+    };
+    assert!(
+        matches!(pair.into_vec().as_slice(), [_, Node::Value(Value::F64(nan))] if nan.is_nan())
+    );
+
+    // Empty arrays, objects, and byte slices are merged as well.
     assert_eq!(
         merge(target.clone(), Node::array(Vec::new()), &opts).unwrap(),
         Node::array(vec![target.clone()])
@@ -1347,7 +1455,7 @@ fn merge_skips_falsy_primitive_sources_while_preserving_empty_containers() {
             &opts
         )
         .unwrap(),
-        Node::array(vec![
+        Node::conflict_array(vec![
             target.clone(),
             Node::Object(indexmap::IndexMap::new()),
         ])
@@ -1368,6 +1476,7 @@ fn d9_consecutive_scalar_first_shifts_preserve_provenance_across_occupied_keys()
     let opts = DecodeOptions::new();
     let base = Node::OverflowObject {
         entries: [
+            ("0".to_owned(), scalar("h")),
             ("9007199254740991".to_owned(), scalar("x")),
             ("9007199254740992".to_owned(), scalar("e1")),
             ("9007199254740993".to_owned(), scalar("e2")),
@@ -1375,6 +1484,7 @@ fn d9_consecutive_scalar_first_shifts_preserve_provenance_across_occupied_keys()
         .into(),
         max_index: 9_007_199_254_740_991,
         generated_indices: None,
+        named: false,
     };
 
     let appended1 = merge(base, scalar("y"), &opts).unwrap();
@@ -1385,6 +1495,7 @@ fn d9_consecutive_scalar_first_shifts_preserve_provenance_across_occupied_keys()
         Node::OverflowObject {
             entries: [
                 ("0".to_owned(), scalar("s1")),
+                ("1".to_owned(), scalar("h")),
                 ("9007199254740994".to_owned(), scalar("x")),
                 ("9007199254740992".to_owned(), scalar("e1")),
                 ("9007199254740993".to_owned(), scalar("e2")),
@@ -1402,6 +1513,7 @@ fn d9_consecutive_scalar_first_shifts_preserve_provenance_across_occupied_keys()
                 .into_iter()
                 .collect(),
             ),
+            named: false,
         }
     );
 
@@ -1412,6 +1524,7 @@ fn d9_consecutive_scalar_first_shifts_preserve_provenance_across_occupied_keys()
             entries: [
                 ("0".to_owned(), scalar("s2")),
                 ("1".to_owned(), scalar("s1")),
+                ("2".to_owned(), scalar("h")),
                 ("9007199254740995".to_owned(), scalar("x")),
                 ("9007199254740992".to_owned(), scalar("e1")),
                 ("9007199254740993".to_owned(), scalar("e2")),
@@ -1429,6 +1542,7 @@ fn d9_consecutive_scalar_first_shifts_preserve_provenance_across_occupied_keys()
                 .into_iter()
                 .collect(),
             ),
+            named: false,
         }
     );
 }

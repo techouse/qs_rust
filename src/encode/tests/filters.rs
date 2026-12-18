@@ -433,6 +433,6 @@ fn u19_sort_orders_array_indices_for_non_comma_and_preserves_comma_order() {
                 .with_sort(crate::SortMode::LexicographicAsc),
         )
         .unwrap(),
-        "a=z%2Cx"
+        "a=z,x"
     );
 }

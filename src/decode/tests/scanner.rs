@@ -297,14 +297,17 @@ fn empty_bracket_assignment_anchors_strictly_at_key_value_split() {
         );
     }
 
-    // Bare `a[]` without `=` and `[]=` inside values MUST NOT match.
-    for part in [
-        "a[]",
-        "a%5B%5D",
-        "a[b]=2[]=3",
-        "a[b]=1,2[]=3",
-        "a[b]=%5B%5D=x",
-    ] {
+    // A key that ends in `[]` is an empty-bracket key whether or not it has a value, so a bare
+    // `a[]` combines duplicates like `a[]=` does (Node `qs` 6.17.2).
+    for part in ["a[]", "a%5B%5D", "[]", "a%5b%5D"] {
+        assert!(
+            ScannedPart::new(part).has_bracket_suffix_assignment,
+            "expected bracket suffix assignment for {part:?}"
+        );
+    }
+
+    // `[]=` inside values MUST NOT match.
+    for part in ["a[b]=2[]=3", "a[b]=1,2[]=3", "a[b]=%5B%5D=x"] {
         assert!(
             !ScannedPart::new(part).has_bracket_suffix_assignment,
             "did not expect bracket suffix assignment for {part:?}"

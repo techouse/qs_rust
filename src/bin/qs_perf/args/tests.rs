@@ -10,6 +10,8 @@ fn args_shape_is_stable_for_output_writes() {
         decode_case: None,
         max_encode_depth: Some(2000),
         output: Some("out.json".to_owned()),
+        sizes: None,
+        workload: None,
     };
 
     assert_eq!(args.scenario, Scenario::Encode);
@@ -33,4 +35,20 @@ fn decode_case_filter_is_parsed_from_args() {
     assert_eq!(args.scenario, Scenario::Decode);
     assert_eq!(args.format, OutputFormat::Json);
     assert_eq!(args.decode_case.map(|case| case.name), Some("C2"));
+}
+
+#[test]
+fn scaling_scenario_takes_sizes_and_a_workload() {
+    let args = parse_args_from([
+        "--scenario",
+        "scaling",
+        "--sizes",
+        "250,1000",
+        "--workload",
+        "indexed",
+    ]);
+
+    assert_eq!(args.scenario, Scenario::Scaling);
+    assert_eq!(args.sizes, Some(vec![250, 1000]));
+    assert_eq!(args.workload.as_deref(), Some("indexed"));
 }

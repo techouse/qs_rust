@@ -56,7 +56,7 @@ fn decode_scalar_matches_swift_utils_utf8_and_latin1_examples() {
 fn interpret_numeric_entities_handles_decimal_hex_and_invalid_sequences() {
     assert_eq!(interpret_numeric_entities("&#9786;"), "☺");
     assert_eq!(interpret_numeric_entities("&#x1F4A9;"), "💩");
-    assert_eq!(interpret_numeric_entities("x&#99999999;y"), "x&#99999999;y");
+    assert_eq!(interpret_numeric_entities("x&#99999999;y"), "x\u{FFFD}y");
     assert_eq!(interpret_numeric_entities("&#xZZ;"), "&#xZZ;");
 }
 
@@ -97,5 +97,5 @@ fn numeric_entity_interpretation_only_applies_in_latin1_mode() {
 fn utf8_decode_scalar_falls_back_to_plus_fixed_text_on_invalid_bytes() {
     assert_eq!(decode_scalar("%FF", Charset::Utf8), "%FF");
     assert_eq!(decode_scalar("a+b%FF", Charset::Utf8), "a b%FF");
-    assert_eq!(decode_scalar("ø%41", Charset::Iso88591), "Ã¸A");
+    assert_eq!(decode_scalar("ø%41", Charset::Iso88591), "øA");
 }

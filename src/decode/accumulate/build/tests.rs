@@ -35,6 +35,7 @@ fn list_builders_cover_limit_overflow_and_segment_decoding() {
             .into(),
             max_index: 2,
             generated_indices: None,
+            named: false,
         }
     );
 
@@ -141,7 +142,7 @@ fn direct_and_custom_builders_cover_suffix_and_null_paths() {
         ParsedFlatValue::Parsed {
             node: Node::Array(items),
             needs_compaction: true,
-        } if matches!(items.as_slice(), [Node::Array(_)])
+        } if matches!(items.clone().into_vec().as_slice(), [Node::Array(_)])
     ));
 }
 
@@ -197,7 +198,7 @@ fn bracketed_comma_groups_overflow_at_zero_outer_items() {
         Node::OverflowObject {
             entries,
             max_index: 0,
-            generated_indices: None,
+            generated_indices: None, named: false,
         } if matches!(entries.get("0"), Some(Node::Array(inner)) if inner.len() == 2)
     ));
 }

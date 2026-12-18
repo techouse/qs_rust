@@ -60,6 +60,25 @@ pub(in crate::decode) fn process_query_part_custom(
     )
 }
 
+pub(in crate::decode) fn process_scanned_part_default(
+    part: ScannedPart<'_>,
+    effective_charset: Charset,
+    options: &DecodeOptions,
+    values: &mut FlatValues,
+    token_count: &mut usize,
+    has_any_structured_syntax: &mut bool,
+) -> Result<(), DecodeError> {
+    process_scanned_part_default_with_mode(
+        part,
+        effective_charset,
+        options,
+        values,
+        token_count,
+        has_any_structured_syntax,
+        DefaultStorageMode::ForceParsed,
+    )
+}
+
 pub(in crate::decode) fn process_scanned_part_default_accumulator(
     part: ScannedPart<'_>,
     effective_charset: Charset,
@@ -80,6 +99,7 @@ pub(in crate::decode) fn process_scanned_part_default_accumulator(
     } else {
         raw_key.to_owned()
     };
+    let decoded_key = single_spelling_for_dot_escapes(decoded_key, options);
     if decoded_key.is_empty() {
         return Ok(());
     }
@@ -145,16 +165,15 @@ pub(in crate::decode) fn process_scanned_part_default_accumulator(
                                 current_length,
                             )? {
                                 DirectBuiltValue::Concrete(value) => {
-                                    match try_combine_direct_values(entry.get(), &value, options)? {
-                                        Some(combined) => {
-                                            *entry.get_mut() = combined;
-                                            DirectInsertOutcome::Done
-                                        }
-                                        None => DirectInsertOutcome::PromoteInsert {
+                                    if try_combine_direct_values(entry.get_mut(), &value, options)?
+                                    {
+                                        DirectInsertOutcome::Done
+                                    } else {
+                                        DirectInsertOutcome::PromoteInsert {
                                             key: entry.key().clone(),
                                             value: ParsedFlatValue::concrete(value),
                                             via_duplicates: true,
-                                        },
+                                        }
                                     }
                                 }
                                 DirectBuiltValue::Promote(value) => {
@@ -257,16 +276,14 @@ pub(in crate::decode) fn process_plain_part_default(
                         }
                         Duplicates::Combine => {
                             let value = build_plain_value(raw_value, options);
-                            match try_combine_direct_values(entry.get(), &value, options)? {
-                                Some(combined) => {
-                                    *entry.get_mut() = combined;
-                                    DirectInsertOutcome::Done
-                                }
-                                None => DirectInsertOutcome::PromoteInsert {
+                            if try_combine_direct_values(entry.get_mut(), &value, options)? {
+                                DirectInsertOutcome::Done
+                            } else {
+                                DirectInsertOutcome::PromoteInsert {
                                     key: entry.key().clone(),
                                     value: ParsedFlatValue::concrete(value),
                                     via_duplicates: true,
-                                },
+                                }
                             }
                         }
                     },
@@ -326,6 +343,7 @@ fn process_scanned_part_default_with_mode(
     } else {
         raw_key.to_owned()
     };
+    let decoded_key = single_spelling_for_dot_escapes(decoded_key, options);
     if decoded_key.is_empty() {
         return Ok(());
     }
@@ -433,6 +451,7 @@ pub(in crate::decode) fn process_scanned_part_custom(
 
     let (raw_key, raw_value) = part.raw_parts();
     let decoded_key = decode_component(raw_key, effective_charset, DecodeKind::Key, options);
+    let decoded_key = single_spelling_for_dot_escapes(decoded_key, options);
     if decoded_key.is_empty() {
         return Ok(());
     }
@@ -462,6 +481,16 @@ pub(in crate::decode) fn process_scanned_part_custom(
     }
 
     Ok(())
+}
+
+/// With `decode_dot_in_keys`, `%2e` and `%2E` in a decoded key spell the same dot, so they are
+/// the same key for `duplicates`; give them one spelling, as Node `qs` does.
+fn single_spelling_for_dot_escapes(key: String, options: &DecodeOptions) -> String {
+    if options.decode_dot_in_keys && key.contains("%2e") {
+        key.replace("%2e", "%2E")
+    } else {
+        key
+    }
 }
 
 fn validate_incoming_comma_limit(

@@ -3,7 +3,7 @@
 use indexmap::IndexMap;
 
 use crate::error::DecodeError;
-use crate::internal::node::Node;
+use crate::internal::node::{ListItems, Node};
 use crate::internal::overflow::parse_canonical_index;
 use crate::options::DecodeOptions;
 
@@ -154,16 +154,7 @@ fn parse_object(
             if index < options.list_limit as u64 {
                 let index = usize::try_from(index)
                     .expect("canonical index below list_limit must fit in usize");
-                let mut items = Vec::with_capacity(index + 1);
-                let mut moved_leaf = Some(leaf);
-                for slot in 0..=index {
-                    if slot == index {
-                        items.push(moved_leaf.take().expect("leaf already moved"));
-                    } else {
-                        items.push(Node::Undefined);
-                    }
-                }
-                leaf = Node::array(items);
+                leaf = Node::Array(ListItems::single(index, leaf));
                 continue;
             }
 
@@ -179,6 +170,7 @@ fn parse_object(
                 entries,
                 max_index: index,
                 generated_indices: None,
+                named: false,
             };
             continue;
         }
@@ -199,7 +191,7 @@ fn should_create_empty_list(options: &DecodeOptions, leaf: &Node) -> bool {
     matches!(
         leaf,
         Node::Value(crate::value::Value::String(text)) if text.is_empty()
-    ) || matches!(leaf, Node::Value(crate::value::Value::Null))
+    ) || (options.strict_null_handling && matches!(leaf, Node::Value(crate::value::Value::Null)))
 }
 
 pub(super) fn key_might_be_structured(key: &str, options: &DecodeOptions) -> bool {

@@ -80,9 +80,13 @@ fn decode_pairs_uses_structured_merge_not_raw_string_rules() {
     )
     .unwrap();
 
+    // `null` is a value to merge (6.17.2), so strict merge pairs it with the object
     assert_eq!(
         decoded.get("a"),
-        Some(&obj(vec![("b", Value::Array(vec![s("1"), s("2")]),)])),
+        Some(&Value::Array(vec![
+            obj(vec![("b", Value::Array(vec![s("1"), s("2")]))]),
+            Value::Null,
+        ])),
     );
 }
 
@@ -435,7 +439,7 @@ fn python_thread_safety_regression_shares_immutable_options_across_threads() {
                     );
 
                     let encoded = encode(&value, &encode_options).unwrap();
-                    assert_eq!(encoded, "letters=a%2Cb&user.name=alice");
+                    assert_eq!(encoded, "letters=a,b&user.name=alice");
                 }
             });
         }
@@ -506,12 +510,22 @@ fn d9_complete_boundary_acceptance_matrix() {
             "forward append mismatch at boundary {boundary}"
         );
 
-        // Reverse shift: a=y&a[N]=x -> {"a": {"0": "y", "N+1": "x"}}
+        // Reverse: a=y&a[N]=x -> {"a": {"0": "y", "N": "x"}}; a source without index 0 keeps its
+        // indices (6.17.2)
         let rev = decode(&format!("a=y&a[{boundary}]=x"), &opts).unwrap();
         assert_eq!(
             rev.get("a"),
-            Some(&obj(vec![("0", s("y")), (&n1, s("x"))])),
-            "reverse shift mismatch at boundary {boundary}"
+            Some(&obj(vec![("0", s("y")), (boundary, s("x"))])),
+            "reverse placement mismatch at boundary {boundary}"
+        );
+
+        // A list that already holds index 0 merges the overflow object like a list: index N
+        // is free, so it keeps its place.
+        let rev_list = decode(&format!("a=y&a[0]=w&a[{boundary}]=x"), &opts).unwrap();
+        assert_eq!(
+            rev_list.get("a"),
+            Some(&obj(vec![("0", s("y")), ("1", s("w")), (boundary, s("x"))])),
+            "list merge mismatch at boundary {boundary}"
         );
 
         // 2x sequential scalar append: a[N]=x&a=y&[a]=z -> {"a": {"N": "x", "N+1": "y", "N+2": "z"}}
@@ -596,13 +610,15 @@ fn d9_complete_boundary_acceptance_matrix() {
         ]))
     );
 
+    // no index 0 in the source, so `x` keeps its index (6.17.2) and `kept` is a distinct key
     let exp_after_shift =
         decode("a=y&a[9007199254740991]=x&a[9007199254740992]=kept", &opts).unwrap();
     assert_eq!(
         exp_after_shift.get("a"),
         Some(&obj(vec![
             ("0", s("y")),
-            ("9007199254740992", Value::Array(vec![s("x"), s("kept")])),
+            ("9007199254740991", s("x")),
+            ("9007199254740992", s("kept")),
         ]))
     );
 
@@ -676,23 +692,25 @@ fn v6_17_1_u6_u7_u12_u17_u18_u20_u21_u24_regressions() {
             .get("a=b"),
         Some(&obj(vec![("c", s("d"))]))
     );
+    // Node `qs` 6.17.2: an encoded `%5D=` after the first `=` no longer ends the key unless a
+    // bracket group opened before that `=`.
     assert_eq!(
         decode("q=%5B1%5D=2", &DecodeOptions::new())
             .unwrap()
-            .get("q="),
-        Some(&Value::Array(vec![s("2")]))
+            .get("q"),
+        Some(&s("[1]=2"))
     );
     assert_eq!(
         decode("role=guest%5Bx%5Dy%5D=z", &DecodeOptions::new())
             .unwrap()
-            .get("role=guest"),
-        Some(&obj(vec![("x", s("z"))]))
+            .get("role"),
+        Some(&s("guest[x]y]=z"))
     );
     assert_eq!(
         decode("role=guest%5D=admin", &DecodeOptions::new())
             .unwrap()
-            .get("role=guest]"),
-        Some(&s("admin"))
+            .get("role"),
+        Some(&s("guest]=admin"))
     );
     assert_eq!(
         decode("a[]=b,c&a[]=d", &DecodeOptions::new().with_comma(true))
@@ -875,31 +893,26 @@ fn top_level_numeric_overflow_retains_subsequent_flat_fields_in_decode_and_decod
 }
 
 #[test]
-fn sparse_combine_and_scalar_first_sparse_merges_match_node_v6_17_1() {
-    // Stage 7 Finding 1: scalar-first sparse merge enforces strict limit and empty-bracket
-    // sparse child preserves slot "1" without collapsing into slot "0".
-    let strict_err = decode(
-        "a[q][1]=v&a[0]=x&a[0][1]=z&a[][1]=",
-        &DecodeOptions::new()
-            .with_list_limit(2)
-            .with_throw_on_limit_exceeded(true),
-    )
-    .unwrap_err();
-    assert!(strict_err.is_list_limit_exceeded());
-
-    let soft = decode(
-        "a[q][1]=v&a[0]=x&a[0][1]=z&a[][1]=",
-        &DecodeOptions::new().with_list_limit(2),
-    )
-    .unwrap();
-    assert_eq!(
-        soft.get("a"),
-        Some(&obj(vec![
-            ("q", Value::Array(vec![s("v")])),
-            ("0", obj(vec![("0", s("x")), ("2", s("z"))])),
-            ("1", s("")),
-        ]))
-    );
+fn sparse_combine_and_scalar_first_sparse_merges_match_node_v6_17_2() {
+    // Sparse elements count as the elements they are (6.17.2): two elements fit a limit of two,
+    // so the strict limit does not trip and the empty-bracket sparse child keeps slot "1".
+    for strict in [false, true] {
+        let decoded = decode(
+            "a[q][1]=v&a[0]=x&a[0][1]=z&a[][1]=",
+            &DecodeOptions::new()
+                .with_list_limit(2)
+                .with_throw_on_limit_exceeded(strict),
+        )
+        .unwrap();
+        assert_eq!(
+            decoded.get("a"),
+            Some(&obj(vec![
+                ("q", Value::Array(vec![s("v")])),
+                ("0", Value::Array(vec![s("x"), s("z")])),
+                ("1", s("")),
+            ]))
+        );
+    }
 
     // Stage 7 Finding 2: a[][1]=w preserves slot 1 through [] combine so a[1]=z appends after x.
     assert_eq!(
@@ -912,13 +925,17 @@ fn sparse_combine_and_scalar_first_sparse_merges_match_node_v6_17_1() {
     // Stage 7 Finding 3: scalar-first sparse comma merge preserves slot 2 before [a]=q,x,y.
     let comma_opts = DecodeOptions::new().with_comma(true).with_list_limit(2);
     let comma = decode("a=&a[1][1]=q,x,y&[a]=q,x,y", &comma_opts).unwrap();
-    let inner_ov = obj(vec![("0", s("q")), ("1", s("x")), ("2", s("y"))]);
     assert_eq!(
         comma.get("a"),
         Some(&obj(vec![
-            ("0", Value::Array(vec![s(""), s("q")])),
+            ("0", s("")),
             ("1", s("x")),
-            ("2", Value::Array(vec![inner_ov, s("y")])),
+            (
+                "2",
+                Value::Array(vec![obj(vec![("0", s("q")), ("1", s("x")), ("2", s("y"))])])
+            ),
+            ("3", s("q")),
+            ("4", s("y")),
         ]))
     );
 }

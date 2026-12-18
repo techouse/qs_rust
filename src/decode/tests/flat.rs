@@ -429,6 +429,7 @@ fn flat_value_helpers_cover_limits_lengths_and_undefined_outputs() {
                 entries: [("1".to_owned(), Node::scalar(Value::String("x".to_owned())))].into(),
                 max_index: 1,
                 generated_indices: None,
+                named: false,
             },
             true,
         )
@@ -445,6 +446,7 @@ fn flat_value_helpers_cover_limits_lengths_and_undefined_outputs() {
         .into(),
         max_index: 4_294_967_295u64,
         generated_indices: None,
+        named: false,
     };
     assert_eq!(
         node_list_length_for_combine(&u32_max_overflow),
@@ -463,6 +465,7 @@ fn flat_value_helpers_cover_limits_lengths_and_undefined_outputs() {
         .into(),
         max_index: usize::MAX as u64,
         generated_indices: None,
+        named: false,
     };
     assert_eq!(
         node_list_length_for_combine(&usize_max_overflow),
@@ -482,6 +485,7 @@ fn flat_value_helpers_cover_limits_lengths_and_undefined_outputs() {
         .into(),
         max_index: 9_007_199_254_740_991u64,
         generated_indices: None,
+        named: false,
     };
     assert_eq!(
         node_list_length_for_combine(&max_safe_overflow),
