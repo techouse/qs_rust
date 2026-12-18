@@ -169,12 +169,26 @@ mod key_value_split {
     }
 
     #[test]
+    fn splitting_through_encoded_brackets_leaves_other_percent_5_escapes_alone() {
+        let options = DecodeOptions::new().with_delimiter(Delimiter::String("[".to_owned()));
+        assert_decodes("a=1%5Bb=%5A", &options, json!({ "a": "1", "b": "Z" }));
+        assert_decodes("a=%5Z%5Bb=2", &options, json!({ "a": "%5Z", "b": "2" }));
+    }
+
+    #[test]
     fn a_failed_decode_still_turns_encoded_brackets_into_brackets() {
         let options = DecodeOptions::new();
         assert_decodes("a=%5Bx%5D%zz", &options, json!({ "a": "[x]%zz" }));
         assert_decodes("a=%FF%5b+x", &options, json!({ "a": "%FF[ x" }));
         assert_decodes("a%5Bb%5D%zz=1", &options, json!({ "a": { "b": "1" } }));
         assert_decodes("%5B%zz%5D=1", &options, json!({ "%zz": "1" }));
+    }
+
+    #[test]
+    fn a_failed_decode_leaves_other_percent_5_escapes_as_written() {
+        let options = DecodeOptions::new();
+        assert_decodes("a=%5A%E0+x", &options, json!({ "a": "%5A%E0 x" }));
+        assert_decodes("a=%5a%5b%zz", &options, json!({ "a": "%5a[%zz" }));
     }
 }
 
@@ -1585,6 +1599,31 @@ fn legacy_merge_uses_javascript_float_keys_without_losing_decimal_properties() {
             to_json(&Value::Object(result)),
             json!({"a":{"0.0000001":"v",(key):true}})
         );
+    }
+}
+
+#[test]
+fn legacy_merge_uses_boolean_and_integer_text_as_keys() {
+    let options = DecodeOptions::new().with_strict_merge(false);
+    for (value, key) in [
+        (Value::Bool(true), "true"),
+        (Value::Bool(false), "false"),
+        (Value::I64(-3), "-3"),
+        (Value::U64(42), "42"),
+    ] {
+        let pairs = [
+            ("a[x]".to_owned(), Value::String("v".into())),
+            ("a".to_owned(), value),
+        ];
+        let result = decode_pairs(pairs, &options).unwrap();
+        // Node lists an array-index key such as "42" first. Key order is not compared here, as
+        // in the Node-backed parity suites.
+        let Value::Object(entries) = &result["a"] else {
+            panic!("expected an object for {key}, got {result:?}");
+        };
+        assert_eq!(entries.len(), 2, "{key}: {entries:?}");
+        assert_eq!(entries.get("x"), Some(&Value::String("v".into())), "{key}");
+        assert_eq!(entries.get(key), Some(&Value::Bool(true)), "{key}");
     }
 }
 
