@@ -35,7 +35,7 @@
 
 - Node `qs` `6.17.2` is the semantic baseline for shared public behavior, while the C# port remains the architectural reference for internal design choices. Other sibling ports are informative only.
 - The public contract is the re-exported surface from `src/lib.rs` together with the intentional boundaries recorded in this matrix and the support/stability policy in `README.md`.
-- Public enum `#[non_exhaustive]` policy (`2.0.0`):
+- Public enum `#[non_exhaustive]` policy (introduced in `2.0.0`, retained in `3.x`):
   - Marked `#[non_exhaustive]` (8): `DecodeError`, `EncodeError`, `TemporalValueError` (extensible error taxonomies), plus `Format`, `ListFormat`, `Duplicates`, `SortMode`, and `TemporalValue` (extensible configuration/value enums so future variants such as additional formats or temporal kinds remain semver-compatible).
   - Intentionally exhaustive (8): `Charset` (fixed binary UTF-8 / ISO-8859-1 upstream sentinel pair), `DecodeKind` (binary key/value callback discriminator), `Delimiter` (closed literal string vs regex pair), `WhitelistSelector` (closed object-key vs array-index pair), `EncodeFilter` (closed whitelist vs function pair), `FilterResult` (closed keep/omit/replace callback outcome triple), `EncodeToken` (deliberately kept exhaustive for `EncodeTokenEncoder` callback ergonomics), and `Value` (core AST where exhaustive matching is the primary consumer API).
 - Optional features (`serde`, `chrono`, and `time`) follow the same MSRV and platform support policy as the core crate.

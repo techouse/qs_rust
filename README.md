@@ -31,21 +31,21 @@ Ported from [qs](https://www.npmjs.com/package/qs) for JavaScript.
 
 ```toml
 [dependencies]
-qs_rust = "2.0.0"
+qs_rust = "3.0.0"
 ```
 
 Optional `serde` support:
 
 ```toml
 [dependencies]
-qs_rust = { version = "2.0.0", features = ["serde"] }
+qs_rust = { version = "3.0.0", features = ["serde"] }
 ```
 
 Optional temporal adapters:
 
 ```toml
 [dependencies]
-qs_rust = { version = "2.0.0", features = ["chrono", "time"] }
+qs_rust = { version = "3.0.0", features = ["chrono", "time"] }
 ```
 
 ## Quick Start
@@ -873,21 +873,21 @@ The harness, checked-in Rust baselines, and latest cross-port comparison snapsho
 
 ## Stability Policy
 
-This repository tracks the `2.0.0` contract. The intended `2.x` contract is the current public surface re-exported from `src/lib.rs`; changes to that surface stay semver-compatible and only correct clear contract bugs or add clearly intended behavior.
+This repository tracks the `3.0.0` contract. The intended `3.x` contract is the current public surface re-exported from `src/lib.rs`; changes to that surface stay semver-compatible and only correct clear contract bugs or add clearly intended behavior.
 
-Within `2.x`, changes stay focused on bug fixes, test additions, documentation improvements, measurement-backed performance work, and additive features that keep the current `2.x` non-goals explicit.
+Within `3.x`, changes stay focused on bug fixes, test additions, documentation improvements, measurement-backed performance work, and additive features that keep the current `3.x` non-goals explicit.
 
 - Node `qs` `6.17.2` remains the semantic baseline for shared public query-string behavior.
 - C# remains the architectural reference for internal design decisions. Other sibling ports are informative, not normative.
 - The semantic core is shared across the dynamic API, the typed option/enums, the callback wrappers, and the optional `serde` bridge (`from_str` / `to_string`).
-- [docs/divergences.md](https://github.com/techouse/qs_rust/blob/main/docs/divergences.md) records the intentional `2.x` boundaries: host-object reflection, cycles, runtime bridge behavior, and other non-goals remain unsupported by design.
+- [docs/divergences.md](https://github.com/techouse/qs_rust/blob/main/docs/divergences.md) records the intentional `3.x` boundaries: host-object reflection, cycles, runtime bridge behavior, and other non-goals remain unsupported by design.
 - [docs/python_backend_readiness.md](https://github.com/techouse/qs_rust/blob/main/docs/python_backend_readiness.md) defines how the future `qs_codec` native backend should consume this crate and how the Python suite should validate `pure`, `rust`, and `auto` backends.
 - Merge, compact, finalization, and encode traversal are implemented iteratively to avoid recursion limits on deep inputs.
 
 ## Support Policy
 
 - The crate-wide MSRV is Rust `1.88`.
-- The support target for `2.x` is latest stable Rust plus the MSRV on Linux, macOS, and Windows.
+- The support target for `3.x` is latest stable Rust plus the MSRV on Linux, macOS, and Windows.
 - Optional features (`serde`, `chrono`, and `time`) follow the same support policy as the core crate. If a feature ever needs a newer compiler, the crate-wide MSRV should move with it instead of splitting policy.
 
 Special thanks to the authors of [qs](https://www.npmjs.com/package/qs) for JavaScript:
