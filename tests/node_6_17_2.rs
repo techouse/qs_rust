@@ -2080,3 +2080,88 @@ fn ignored_first_duplicates_check_only_the_commas_they_carry() {
     assert_list_limit_error("a=1&a=x,y,z,w", &options);
     assert_list_limit_error("a=1,2&a=x,y,z,w", &options);
 }
+
+// Upstream 33059e1 (after 6.17.2); expected values are Node qs 6.17.2's. Cases that need options added
+// after 6.17.2, decoder-returned containers, Symbol keys or JavaScript prototype keys are not ported.
+mod plain_and_bracket_spellings_of_one_key {
+    use super::*;
+    use qs_rust::{DecodeError, DecodeKind};
+
+    #[test]
+    fn the_spellings_combine_in_order() {
+        let defaults = DecodeOptions::new();
+        assert_decodes(
+            "a[]=x&a[]=z&a=y",
+            &defaults,
+            json!({ "a": ["x", "z", "y"] }),
+        );
+        assert_decodes(
+            "a[]=x&a=y",
+            &DecodeOptions::new().with_depth(0),
+            json!({ "a[]": "x", "a": "y" }),
+        );
+        assert_decodes(
+            "a[]&a=x",
+            &DecodeOptions::new().with_allow_empty_lists(true),
+            json!({ "a": ["x"] }),
+        );
+        assert_decodes("a[0]=x&a[0][]=y", &defaults, json!({ "a": ["x", ["y"]] }));
+        assert_decodes("a[]=x&a[][]=y", &defaults, json!({ "a": ["x", "y"] }));
+        assert_decodes(
+            "a[][b]=x&a[][b][]=y",
+            &defaults,
+            json!({ "a": [{ "b": ["x", "y"] }] }),
+        );
+        assert_decodes(
+            "a[]x=v0&a[1]=v1&a[]x[]=v2",
+            &defaults,
+            json!({ "a": ["v0", "v1", "v2"] }),
+        );
+    }
+
+    #[test]
+    fn a_named_sibling_turns_the_list_into_an_object() {
+        let expected = json!({ "a": { "0": "x", "1": "y", "b": "z" } });
+        assert_decodes("a[]=x&a=y&a[b]=z", &DecodeOptions::new(), expected.clone());
+        assert_decodes(
+            "a[]=x&a=y&a.b=z",
+            &DecodeOptions::new().with_allow_dots(true),
+            expected,
+        );
+    }
+
+    #[test]
+    fn a_comma_group_past_the_limit_then_a_duplicate_then_a_bracket_value() {
+        assert_decodes(
+            "a=x,y&a=z&a[]=w",
+            &DecodeOptions::new().with_comma(true).with_list_limit(1),
+            json!({ "a": { "0": "x", "1": "y", "2": "z", "3": "w" } }),
+        );
+    }
+
+    #[test]
+    fn a_key_the_decoder_renames_joins_the_other_spellings() {
+        let options =
+            DecodeOptions::new().with_decoder(Some(DecodeDecoder::new(|input, _, kind| {
+                if kind == DecodeKind::Key && input == "a[]" {
+                    "b".to_owned()
+                } else {
+                    input.to_owned()
+                }
+            })));
+        assert_decodes("a[]=1&b=2&b[]=3", &options, json!({ "b": ["1", "2", "3"] }));
+    }
+
+    #[test]
+    fn strict_depth_still_fails_for_another_key() {
+        let error = decode(
+            "a[]=x&a=y&b[c][d]=1",
+            &DecodeOptions::new().with_depth(1).with_strict_depth(true),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(error, DecodeError::DepthExceeded { depth: 1 }),
+            "{error:?}"
+        );
+    }
+}
