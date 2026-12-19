@@ -1032,6 +1032,39 @@ fn conflict_map_keeps_its_cursor_after_array_and_legacy_scalar_merges() {
 }
 
 #[test]
+fn legacy_null_or_empty_scalar_leaves_a_conflict_map_and_its_cursor_alone() {
+    // Node 6.17.2 `utils.merge` without `strictMerge` skips a `null` or `''` source for an object
+    // target (the `source !== null && source !== ''` guard) and keeps the target's markers. A
+    // conflict map only exists after a strict merge, so this needs a direct merge.
+    let legacy = DecodeOptions::new().with_strict_merge(false);
+    let conflict = Node::ConflictObject {
+        entries: [
+            ("0".to_owned(), scalar("start")),
+            ("named".to_owned(), scalar("x")),
+        ]
+        .into(),
+        max_index: 0,
+    };
+    for skipped in [Node::scalar(Value::Null), scalar("")] {
+        let merged = merge(conflict.clone(), skipped, &legacy).unwrap();
+        assert_eq!(merged, conflict);
+        // still a conflict map with its cursor: the next strict conflict goes to index 1
+        assert_eq!(
+            merge(merged, scalar("tail"), &DecodeOptions::new()).unwrap(),
+            Node::ConflictObject {
+                entries: [
+                    ("0".to_owned(), scalar("start")),
+                    ("named".to_owned(), scalar("x")),
+                    ("1".to_owned(), scalar("tail")),
+                ]
+                .into(),
+                max_index: 1,
+            }
+        );
+    }
+}
+
+#[test]
 fn legacy_merge_keeps_scalars_without_string_keys_as_array_members() {
     let options = DecodeOptions::new().with_strict_merge(false);
     let bytes = Node::scalar(Value::Bytes(vec![0x80]));
