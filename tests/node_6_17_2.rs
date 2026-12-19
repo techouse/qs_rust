@@ -190,6 +190,36 @@ mod key_value_split {
         assert_decodes("a=%5A%E0+x", &options, json!({ "a": "%5A%E0 x" }));
         assert_decodes("a=%5a%5b%zz", &options, json!({ "a": "%5a[%zz" }));
     }
+
+    #[test]
+    fn a_split_moved_to_a_later_bracket_equals_rescans_both_sides() {
+        // Moving the split from the first `=` to the later `]=` puts bytes that were read as value into
+        // the key, so `+`, `%` and `.` there must count as key syntax and the shorter value must be
+        // scanned again for commas, escapes and numeric entities.
+        let options = DecodeOptions::new();
+        assert_decodes("a[b=c+d]=x", &options, json!({ "a": { "b=c d": "x" } }));
+        assert_decodes("a[b=c%2Bd]=x", &options, json!({ "a": { "b=c+d": "x" } }));
+        assert_decodes("a[b=c]=x+y", &options, json!({ "a": { "b=c": "x y" } }));
+        assert_decodes("a[b=c]=x%20y", &options, json!({ "a": { "b=c": "x y" } }));
+
+        let dots = DecodeOptions::new().with_allow_dots(true);
+        assert_decodes("a.b[c=d]=x", &dots, json!({ "a": { "b": { "c=d": "x" } } }));
+        assert_decodes("a.b=c]=x", &dots, json!({ "a": { "b=c": "x" } }));
+        assert_decodes("a.b=c]=x", &options, json!({ "a.b=c]": "x" }));
+
+        let comma = DecodeOptions::new().with_comma(true);
+        assert_decodes("a[b=c]=x,y", &comma, json!({ "a": { "b=c": ["x", "y"] } }));
+        assert_decodes("a[b=c]=x%2Cy", &comma, json!({ "a": { "b=c": "x,y" } }));
+
+        let entities = DecodeOptions::new()
+            .with_charset(Charset::Iso88591)
+            .with_interpret_numeric_entities(true);
+        assert_decodes(
+            "a[b=c]=%26%239731%3B",
+            &entities,
+            json!({ "a": { "b=c": "\u{2603}" } }),
+        );
+    }
 }
 
 mod empty_bracket_keys {
@@ -2019,4 +2049,34 @@ fn root_numeric_key_collisions_follow_js_object_keys_order() {
             .with_list_limit(1)
             .with_throw_on_limit_exceeded(true),
     );
+}
+
+#[test]
+fn a_key_decoder_that_removes_the_brackets_leaves_flat_keys() {
+    // Node: qs.parse(q, { decoder: (s, d, c, type) => type === 'key' ? s.replace(/[[\]]/g, '') : d(s, d, c) })
+    let options =
+        DecodeOptions::new().with_decoder(Some(DecodeDecoder::new(|input, _, kind| match kind {
+            qs_rust::DecodeKind::Key => input.replace(['[', ']'], ""),
+            qs_rust::DecodeKind::Value => input.to_owned(),
+        })));
+    assert_decodes("a[b]=1", &options, json!({ "ab": "1" }));
+    assert_decodes("a[b]=1&ab=2", &options, json!({ "ab": ["1", "2"] }));
+    // `[]=` still asks for a list, however the key decodes
+    assert_decodes("a[]=1&a[]=2", &options, json!({ "a": ["1", "2"] }));
+}
+
+#[test]
+fn ignored_first_duplicates_check_only_the_commas_they_carry() {
+    // With `duplicates: 'first'`, a later value is dropped, but under `comma` and
+    // `throwOnLimitExceeded` its comma list still counts against `arrayLimit` (Node 6.17.2).
+    let options = DecodeOptions::new()
+        .with_duplicates(Duplicates::First)
+        .with_comma(true)
+        .with_list_limit(3)
+        .with_throw_on_limit_exceeded(true);
+    assert_decodes("a=1&a&a=", &options, json!({ "a": "1" }));
+    assert_decodes("a=1,2&a&a=", &options, json!({ "a": ["1", "2"] }));
+    assert_decodes("a=1&a=x,y,z", &options, json!({ "a": "1" }));
+    assert_list_limit_error("a=1&a=x,y,z,w", &options);
+    assert_list_limit_error("a=1,2&a=x,y,z,w", &options);
 }
