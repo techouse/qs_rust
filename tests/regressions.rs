@@ -5,8 +5,8 @@ use std::thread;
 
 use qs_rust::{
     Charset, DecodeError, DecodeOptions, Delimiter, Duplicates, EncodeError, EncodeFilter,
-    EncodeOptions, FilterResult, FunctionFilter, ListFormat, Value, WhitelistSelector, decode,
-    decode_pairs, encode,
+    EncodeOptions, FilterResult, Format, FunctionFilter, ListFormat, Value, WhitelistSelector,
+    decode, decode_pairs, encode,
 };
 
 #[cfg(feature = "serde")]
@@ -193,6 +193,63 @@ fn kotlin_model_defaults_match_the_public_baseline() {
     assert_eq!(encode_defaults.charset(), Charset::Utf8);
     assert!(!encode_defaults.allow_dots());
     assert!(!encode_defaults.encode_dot_in_keys());
+}
+
+#[test]
+fn option_getters_report_node_defaults_and_builder_values() {
+    // Defaults are those of Node qs 6.17.2 (`lib/parse.js` and `lib/stringify.js` `defaults`):
+    // allowEmptyArrays, allowSparse, charsetSentinel, comma, ignoreQueryPrefix,
+    // interpretNumericEntities, strictDepth and strictNullHandling false, depth 5, parseArrays
+    // true; stringify format RFC3986.
+    let decode_defaults = DecodeOptions::new();
+    assert!(!decode_defaults.allow_empty_lists());
+    assert!(!decode_defaults.allow_sparse_lists());
+    assert!(!decode_defaults.charset_sentinel());
+    assert!(!decode_defaults.comma());
+    assert_eq!(decode_defaults.depth(), 5);
+    assert!(!decode_defaults.ignore_query_prefix());
+    assert!(!decode_defaults.interpret_numeric_entities());
+    assert!(decode_defaults.parse_lists());
+    assert!(!decode_defaults.strict_depth());
+    assert!(!decode_defaults.strict_null_handling());
+
+    let decode_set = DecodeOptions::new()
+        .with_allow_empty_lists(true)
+        .with_allow_sparse_lists(true)
+        .with_charset_sentinel(true)
+        .with_comma(true)
+        .with_depth(2)
+        .with_ignore_query_prefix(true)
+        .with_interpret_numeric_entities(true)
+        .with_parse_lists(false)
+        .with_strict_depth(true)
+        .with_strict_null_handling(true);
+    assert!(decode_set.allow_empty_lists());
+    assert!(decode_set.allow_sparse_lists());
+    assert!(decode_set.charset_sentinel());
+    assert!(decode_set.comma());
+    assert_eq!(decode_set.depth(), 2);
+    assert!(decode_set.ignore_query_prefix());
+    assert!(decode_set.interpret_numeric_entities());
+    assert!(!decode_set.parse_lists());
+    assert!(decode_set.strict_depth());
+    assert!(decode_set.strict_null_handling());
+
+    let encode_defaults = EncodeOptions::new();
+    assert_eq!(encode_defaults.format(), Format::Rfc3986);
+    assert!(!encode_defaults.charset_sentinel());
+    assert!(!encode_defaults.allow_empty_lists());
+    assert!(!encode_defaults.strict_null_handling());
+
+    let encode_set = EncodeOptions::new()
+        .with_format(Format::Rfc1738)
+        .with_charset_sentinel(true)
+        .with_allow_empty_lists(true)
+        .with_strict_null_handling(true);
+    assert_eq!(encode_set.format(), Format::Rfc1738);
+    assert!(encode_set.charset_sentinel());
+    assert!(encode_set.allow_empty_lists());
+    assert!(encode_set.strict_null_handling());
 }
 
 #[test]
