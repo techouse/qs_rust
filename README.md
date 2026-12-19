@@ -269,12 +269,14 @@ JavaScript precision-loss overwrites at `2^53` (see
 
 #### Bracket Grammar & Parser-Differential Security Notes
 
-Like Node `qs`, `qs_rust` splits a raw parameter on the first `]=` (or `%5D=`)
-before falling back to `=`, and treats `[]` as an empty-bracket list assignment
-only when it immediately precedes the key/value `=` split point (not inside a
-value). Inputs containing literal or encoded `]=` inside a value (for example
-`a=b[c]=d`, `q=%5B1%5D=2`, or `role=guest%5D=admin`) therefore split at `]=`
-rather than the first `=`. If a reverse proxy, WAF, or upstream framework
+Like Node `qs`, `qs_rust` ends a key at the first `]=` (or `%5D=`) instead of
+the first `=` when a bracket (literal or percent-encoded) opens before the
+first `=`, or when the raw parameter contains a literal `]=`; it treats `[]` as
+an empty-bracket list assignment only when it immediately precedes the
+key/value `=` split point (not inside a value). So `a[>=]=23` decodes to
+`{"a": {">=": "23"}}` and `a=b[c]=d` to `{"a=b": {"c": "d"}}`, while
+`q=%5B1%5D=2` and `role=guest%5D=admin` split at the first `=`
+(`{"q": "[1]=2"}`, `{"role": "guest]=admin"}`). If a reverse proxy, WAF, or upstream framework
 validates query parameters with a flat `=`-first parser (such as
 `URLSearchParams`), normalize or reject ambiguous keys at the trust boundary to
 prevent parser-differential smuggling.
