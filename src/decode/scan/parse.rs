@@ -98,8 +98,40 @@ fn split_parts<'a>(
 ) -> Box<dyn Iterator<Item = &'a str> + 'a> {
     match delimiter {
         Delimiter::String(text) => Box::new(input.split(text.as_str())),
-        Delimiter::Regex(regex) => Box::new(regex.split(input)),
+        Delimiter::Regex(regex) => Box::new(js_regex_split(input, regex)),
     }
+}
+
+/// Splits like JavaScript `String.prototype.split` with a RegExp. An empty match at the start of
+/// the current part, or a match at the end of the input, is not a split point, so a delimiter that
+/// can match the empty string (`^|&`, `&|$`, `(?:)`) adds no empty part at either end and takes no
+/// slot from `parameter_limit`. Empty fields between two consuming matches (`a=1&&b=2` with `[&]`)
+/// are kept. One pass over the matches, no allocation, and lazy, so `take` stops the search.
+fn js_regex_split<'a>(
+    input: &'a str,
+    regex: &'a regex::Regex,
+) -> impl Iterator<Item = &'a str> + 'a {
+    let mut matches = regex.find_iter(input);
+    let mut start = 0usize;
+    let mut done = false;
+    std::iter::from_fn(move || {
+        if done {
+            return None;
+        }
+        for found in matches.by_ref() {
+            if found.start() >= input.len() {
+                break;
+            }
+            if found.end() == start {
+                continue;
+            }
+            let part = &input[start..found.start()];
+            start = found.end();
+            return Some(part);
+        }
+        done = true;
+        Some(&input[start..])
+    })
 }
 
 /// Match delimiters on the bracket-normalized text, but retain raw callback slices.
