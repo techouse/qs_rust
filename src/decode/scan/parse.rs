@@ -102,11 +102,13 @@ fn split_parts<'a>(
     }
 }
 
-/// Splits like JavaScript `String.prototype.split` with a RegExp. An empty match at the start of
-/// the current part, or a match at the end of the input, is not a split point, so a delimiter that
-/// can match the empty string (`^|&`, `&|$`, `(?:)`) adds no empty part at either end and takes no
-/// slot from `parameter_limit`. Empty fields between two consuming matches (`a=1&&b=2` with `[&]`)
-/// are kept. One pass over the matches, no allocation, and lazy, so `take` stops the search.
+/// Handles zero-width boundary matches like JavaScript `String.prototype.split` with a RegExp: an
+/// empty match at the start of the current part or at the end of the input is not a split point,
+/// so a delimiter that can match the empty string (`^|&`, `&|$`, `(?:)`) adds no empty part at
+/// either end and takes no slot from `parameter_limit`. A consuming match splits wherever it falls,
+/// so empty fields between two consuming matches (`a=1&&b=2` with `[&]`) or after a trailing one
+/// (`a=1&`) are kept. One pass over the matches, no allocation, and lazy, so `take` stops the
+/// search. Capture groups are not spliced into the parts, unlike JavaScript.
 fn js_regex_split<'a>(
     input: &'a str,
     regex: &'a regex::Regex,
