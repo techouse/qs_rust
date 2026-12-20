@@ -145,6 +145,50 @@ fn parse_query_string_values_skip_adjacent_empty_segments_for_string_and_regex_d
 }
 
 #[test]
+fn zero_width_regex_boundaries_keep_raw_decoder_slices_aligned_and_stop_at_the_limit() {
+    // The decoder sees raw slices even though the delimiter is matched on bracket-normalized
+    // text. A zero-width match at either end must not shift those offsets.
+    let raw = DecodeOptions::new()
+        .with_delimiter(Delimiter::Regex(Regex::new("^|&|$").unwrap()))
+        .with_parameter_limit(2)
+        .with_throw_on_limit_exceeded(true)
+        .with_decoder(Some(DecodeDecoder::new(|input, _charset, _kind| {
+            input.to_owned()
+        })));
+    let parsed = parse_query_string_values("a%5Bb%5D=1&c=%5Dd", &raw).unwrap();
+    assert_eq!(
+        super::finalize_flat(parsed.values, &raw).unwrap(),
+        [
+            ("a%5Bb%5D".to_owned(), Value::String("1".to_owned())),
+            ("c".to_owned(), Value::String("%5Dd".to_owned())),
+        ]
+        .into()
+    );
+
+    // The split is lazy: a long tail past the limit is never split into parts.
+    let input = format!("abc{}", "d".repeat(1 << 20));
+    let empty = Delimiter::Regex(Regex::new("(?:)").unwrap());
+    let soft = DecodeOptions::new()
+        .with_delimiter(empty.clone())
+        .with_parameter_limit(3);
+    let parsed = parse_query_string_values(&input, &soft).unwrap();
+    assert_eq!(
+        super::finalize_flat(parsed.values, &soft).unwrap(),
+        [
+            ("a".to_owned(), Value::String(String::new())),
+            ("b".to_owned(), Value::String(String::new())),
+            ("c".to_owned(), Value::String(String::new())),
+        ]
+        .into()
+    );
+    let strict = soft.with_throw_on_limit_exceeded(true);
+    assert!(matches!(
+        parse_query_string_values(&input, &strict),
+        Err(crate::DecodeError::ParameterLimitExceeded { limit: 3 })
+    ));
+}
+
+#[test]
 fn charset_detection_and_regex_custom_paths_cover_remaining_scanner_edges() {
     let custom_regex = DecodeOptions::new()
         .with_delimiter(Delimiter::Regex(Regex::new("[&;]").unwrap()))
@@ -297,14 +341,17 @@ fn empty_bracket_assignment_anchors_strictly_at_key_value_split() {
         );
     }
 
-    // Bare `a[]` without `=` and `[]=` inside values MUST NOT match.
-    for part in [
-        "a[]",
-        "a%5B%5D",
-        "a[b]=2[]=3",
-        "a[b]=1,2[]=3",
-        "a[b]=%5B%5D=x",
-    ] {
+    // A key that ends in `[]` is an empty-bracket key whether or not it has a value, so a bare
+    // `a[]` combines duplicates like `a[]=` does (Node `qs` 6.17.2).
+    for part in ["a[]", "a%5B%5D", "[]", "a%5b%5D"] {
+        assert!(
+            ScannedPart::new(part).has_bracket_suffix_assignment,
+            "expected bracket suffix assignment for {part:?}"
+        );
+    }
+
+    // `[]=` inside values MUST NOT match.
+    for part in ["a[b]=2[]=3", "a[b]=1,2[]=3", "a[b]=%5B%5D=x"] {
         assert!(
             !ScannedPart::new(part).has_bracket_suffix_assignment,
             "did not expect bracket suffix assignment for {part:?}"

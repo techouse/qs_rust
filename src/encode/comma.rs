@@ -1,164 +1,118 @@
 //! Comma-list encoding helpers.
 
+use crate::error::EncodeError;
 use crate::key_path::KeyPathNode;
-use crate::options::{EncodeOptions, EncodeToken};
+use crate::options::{EncodeFilter, EncodeOptions};
 use crate::value::Value;
 
+use super::comma_array_indices;
 use super::filter::{EncodeInput, apply_filter_result};
 use super::scalar::{
     encode_string_or_raw, encoded_scalar_text, filter_prefix, finalize_empty_list_key,
-    finalize_key_only_fragment, finalize_key_path, joined_text_value, plain_string_for_comma,
-    scalar_is_null_like,
+    finalize_key_only_fragment, finalize_key_path,
 };
-use super::{array_child_path, comma_array_indices};
 
 pub(super) fn encode_comma_array(
     items: &[Value],
     path: &KeyPathNode,
     options: &EncodeOptions,
-) -> Vec<String> {
-    let mut elements = Vec::new();
-    let mut encoded_elements = Vec::new();
-    for item in items {
-        if scalar_is_null_like(item, options) && options.comma_compact_nulls {
-            continue;
-        }
-        let plain = plain_string_for_comma(item, options);
-        if options.encode_values_only {
-            encoded_elements.push(encode_comma_value_item(item, &plain, options));
-        }
-        elements.push(plain);
-    }
-
-    if elements.is_empty() {
-        if items.is_empty() {
-            if options.allow_empty_lists {
-                return vec![finalize_empty_list_key(path.materialize(), options)];
-            }
-            return Vec::new();
-        }
-        return Vec::new();
-    }
-
-    let key_path = if options.comma_round_trip && elements.len() == 1 {
-        path.append_empty_list_suffix()
-    } else {
-        path.clone()
-    };
-    let key = finalize_key_path(key_path.materialize(), options);
-    let joined = elements.join(",");
-    if joined.is_empty() {
-        if options.skip_nulls {
-            return Vec::new();
-        }
-        if options.strict_null_handling {
-            return vec![finalize_key_only_fragment(key_path.materialize(), options)];
-        }
-        return vec![format!("{key}=")];
-    }
-
-    let value = if options.encode_values_only {
-        encoded_elements.join(",")
-    } else {
-        encode_string_or_raw(&joined_text_value(&joined, options), options)
-    };
-    vec![format!("{key}={value}")]
-}
-
-pub(super) fn encode_comma_array_controlled(
-    items: &[Value],
-    path: &KeyPathNode,
-    options: &EncodeOptions,
-) -> Vec<String> {
-    let indices = comma_array_indices(items, options);
-
+    depth: usize,
+) -> Result<Vec<String>, EncodeError> {
     if items.is_empty() {
-        if options.allow_empty_lists {
-            return vec![finalize_empty_list_key(path.materialize(), options)];
-        }
-        return Vec::new();
+        return Ok(if options.allow_empty_lists {
+            vec![finalize_empty_list_key(path.materialize(), options)]
+        } else {
+            Vec::new()
+        });
     }
 
-    let mut kept_items = 0usize;
-    let mut elements = Vec::new();
-    let mut encoded_elements = Vec::new();
-
-    for index in indices {
-        let Some(item) = items.get(index) else {
-            continue;
+    let mut joined = String::new();
+    let mut count = 0;
+    let mut dropped_null = false;
+    let mut null_like = false;
+    let mut empty_string = false;
+    let prefix = matches!(options.filter, Some(EncodeFilter::Function(_)))
+        .then(|| filter_prefix(path.materialize(), options));
+    let mut append = |item: &Value| -> Result<(), EncodeError> {
+        let input = if let Some(prefix) = &prefix {
+            apply_filter_result(EncodeInput::Borrowed(item), prefix, options)
+        } else {
+            EncodeInput::Borrowed(item)
         };
-
-        let item_path = array_child_path(path, index, options);
-        let prefix = filter_prefix(item_path.materialize(), options);
-        let input = apply_filter_result(EncodeInput::Borrowed(item), &prefix, options);
         let Some(value) = input.as_value() else {
-            continue;
+            return Ok(());
         };
-
-        kept_items += 1;
-        if scalar_is_null_like(value, options) && options.comma_compact_nulls {
-            continue;
+        if let (Some(limit), Value::Array(nested)) = (options.max_depth, value) {
+            check_nested_depth(nested, depth, limit)?;
         }
-
-        let plain = plain_string_for_comma(value, options);
-        if options.encode_values_only {
-            encoded_elements.push(encode_comma_value_item(value, &plain, options));
+        // A serializer can change its answer. Resolve the item once, including nullness.
+        let text = encoded_scalar_text(value, options);
+        if text.is_none() && options.comma_compact_nulls {
+            dropped_null = true;
+            return Ok(());
         }
-        elements.push(plain);
-    }
+        if count > 0 {
+            joined.push(',');
+        }
+        count += 1;
+        null_like = text.is_none();
+        empty_string = matches!(value, Value::String(s) if s.is_empty());
+        if let Some(text) = text {
+            joined.push_str(&encode_string_or_raw(&text, options));
+        }
+        Ok(())
+    };
 
-    if kept_items == 0 {
-        return Vec::new();
+    if matches!(options.filter, Some(EncodeFilter::Whitelist(_))) {
+        for index in comma_array_indices(items, options) {
+            if let Some(item) = items.get(index) {
+                append(item)?;
+            }
+        }
+    } else {
+        for item in items {
+            append(item)?;
+        }
     }
-
-    if elements.is_empty() {
-        return Vec::new();
+    if count == 0 {
+        return Ok(Vec::new());
     }
-
-    let key_path = if options.comma_round_trip && elements.len() == 1 {
+    let key_path = if options.comma_round_trip && count == 1 {
         path.append_empty_list_suffix()
     } else {
         path.clone()
     };
-    let key = finalize_key_path(key_path.materialize(), options);
-    let joined = elements.join(",");
-    if joined.is_empty() {
+    // Preserve the compact-null convention for one empty survivor only.
+    if count == 1 && (null_like || (dropped_null && empty_string)) {
         if options.skip_nulls {
-            return Vec::new();
+            return Ok(Vec::new());
         }
         if options.strict_null_handling {
-            return vec![finalize_key_only_fragment(key_path.materialize(), options)];
+            return Ok(vec![finalize_key_only_fragment(
+                key_path.materialize(),
+                options,
+            )]);
         }
-        return vec![format!("{key}=")];
     }
-
-    let value = if options.encode_values_only {
-        encoded_elements.join(",")
-    } else {
-        encode_string_or_raw(&joined_text_value(&joined, options), options)
-    };
-    vec![format!("{key}={value}")]
+    let key = finalize_key_path(key_path.materialize(), options);
+    Ok(vec![format!("{key}={joined}")])
 }
 
-fn encode_comma_value_item(value: &Value, plain: &str, options: &EncodeOptions) -> String {
-    if scalar_is_null_like(value, options) {
-        return String::new();
+// A flat comma list is one value at its key's depth. Each nested array adds a level.
+// Check before handing a nested array to a custom encoder as a typed token.
+fn check_nested_depth(items: &[Value], depth: usize, limit: usize) -> Result<(), EncodeError> {
+    let mut stack = vec![items.iter()];
+    while !stack.is_empty() {
+        if stack.len() > limit.saturating_sub(depth) {
+            return Err(EncodeError::DepthExceeded { depth: limit });
+        }
+        match stack.last_mut().and_then(Iterator::next) {
+            Some(Value::Array(children)) => stack.push(children.iter()),
+            Some(_) => {}
+            None => {
+                stack.pop();
+            }
+        }
     }
-
-    if matches!(value, Value::Temporal(_)) {
-        return encode_string_or_raw(
-            &encoded_scalar_text(value, options)
-                .expect("temporal comma item should resolve before encoding"),
-            options,
-        );
-    }
-
-    if let Some(encoder) = options.encoder.as_ref() {
-        return encode_string_or_raw(
-            &encoder.encode(EncodeToken::Value(value), options.charset, options.format),
-            options,
-        );
-    }
-
-    encode_string_or_raw(plain, options)
+    Ok(())
 }

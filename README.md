@@ -31,21 +31,21 @@ Ported from [qs](https://www.npmjs.com/package/qs) for JavaScript.
 
 ```toml
 [dependencies]
-qs_rust = "2.0.0"
+qs_rust = "3.0.0"
 ```
 
 Optional `serde` support:
 
 ```toml
 [dependencies]
-qs_rust = { version = "2.0.0", features = ["serde"] }
+qs_rust = { version = "3.0.0", features = ["serde"] }
 ```
 
 Optional temporal adapters:
 
 ```toml
 [dependencies]
-qs_rust = { version = "2.0.0", features = ["chrono", "time"] }
+qs_rust = { version = "3.0.0", features = ["chrono", "time"] }
 ```
 
 ## Quick Start
@@ -269,12 +269,14 @@ JavaScript precision-loss overwrites at `2^53` (see
 
 #### Bracket Grammar & Parser-Differential Security Notes
 
-Like Node `qs`, `qs_rust` splits a raw parameter on the first `]=` (or `%5D=`)
-before falling back to `=`, and treats `[]` as an empty-bracket list assignment
-only when it immediately precedes the key/value `=` split point (not inside a
-value). Inputs containing literal or encoded `]=` inside a value (for example
-`a=b[c]=d`, `q=%5B1%5D=2`, or `role=guest%5D=admin`) therefore split at `]=`
-rather than the first `=`. If a reverse proxy, WAF, or upstream framework
+Like Node `qs`, `qs_rust` ends a key at the first `]=` (or `%5D=`) instead of
+the first `=` when a bracket (literal or percent-encoded) opens before the
+first `=`, or when the raw parameter contains a literal `]=`; it treats `[]` as
+an empty-bracket list assignment only when it immediately precedes the
+key/value `=` split point (not inside a value). So `a[>=]=23` decodes to
+`{"a": {">=": "23"}}` and `a=b[c]=d` to `{"a=b": {"c": "d"}}`, while
+`q=%5B1%5D=2` and `role=guest%5D=admin` split at the first `=`
+(`{"q": "[1]=2"}`, `{"role": "guest]=admin"}`). If a reverse proxy, WAF, or upstream framework
 validates query parameters with a flat `=`-first parser (such as
 `URLSearchParams`), normalize or reject ambiguous keys at the trust boundary to
 prevent parser-differential smuggling.
@@ -630,8 +632,8 @@ Under `Charset::Utf8`, `Format::Whatwg` matches WHATWG `URLSearchParams`
 byte-for-byte when percent-encoding equivalent flat string pairs (while nested
 objects and arrays continue to use `qs` bracket/index syntax). Under
 `Charset::Iso88591`, `Format::Whatwg` follows the crate's Latin-1 byte-encoding
-and single code-point numeric-entity convention (matching `Format::Rfc3986` and
-`Format::Rfc1738`; see [docs/divergences.md](https://github.com/techouse/qs_rust/blob/main/docs/divergences.md)).
+and single code-point numeric-entity convention. It escapes `@` and `/` as
+`%40` and `%2F` (see [docs/divergences.md](https://github.com/techouse/qs_rust/blob/main/docs/divergences.md)).
 
 ## Customization
 
@@ -647,7 +649,7 @@ The callback-free convenience layer is also part of the public encode surface:
 
 ### Custom Decode, Filter, Sort, and Encode Hooks
 
-`EncodeTokenEncoder` receives explicit `EncodeToken::{Key, Value, TextValue}` variants so Rust callers can distinguish key-path tokens from normal values and joined comma-list text.
+`EncodeTokenEncoder` receives explicit `EncodeToken::{Key, Value, TextValue}` variants so Rust callers can distinguish key-path tokens from normal values and already-stringified text such as serialized temporal values. With `ListFormat::Comma`, the encoder receives retained elements in order before the key token (when enabled). Ordinary elements, including nested lists, use `EncodeToken::Value`. A temporal is serialized once and its text uses `EncodeToken::TextValue`. Nulls and temporals that serialize to `None` produce no value token. The encoder joins the results with literal commas without another callback.
 
 ```rust
 use qs_rust::{
@@ -778,7 +780,7 @@ cd tests/comparison/js
 pnpm install --frozen-lockfile
 ```
 
-The checked-in `pnpm-lock.yaml` pins `qs` to `6.17.1`.
+The checked-in `pnpm-lock.yaml` pins `qs` to `6.17.2`.
 
 Rust-specific behavior lives alongside that parity layer:
 
@@ -873,21 +875,21 @@ The harness, checked-in Rust baselines, and latest cross-port comparison snapsho
 
 ## Stability Policy
 
-This repository tracks the `2.0.0` contract. The intended `2.x` contract is the current public surface re-exported from `src/lib.rs`; changes to that surface stay semver-compatible and only correct clear contract bugs or add clearly intended behavior.
+This repository tracks the `3.0.0` contract. The intended `3.x` contract is the current public surface re-exported from `src/lib.rs`; changes to that surface stay semver-compatible and only correct clear contract bugs or add clearly intended behavior.
 
-Within `2.x`, changes stay focused on bug fixes, test additions, documentation improvements, measurement-backed performance work, and additive features that keep the current `2.x` non-goals explicit.
+Within `3.x`, changes stay focused on bug fixes, test additions, documentation improvements, measurement-backed performance work, and additive features that keep the current `3.x` non-goals explicit.
 
-- Node `qs` `6.17.1` remains the semantic baseline for shared public query-string behavior.
+- Node `qs` `6.17.2` remains the semantic baseline for shared public query-string behavior.
 - C# remains the architectural reference for internal design decisions. Other sibling ports are informative, not normative.
 - The semantic core is shared across the dynamic API, the typed option/enums, the callback wrappers, and the optional `serde` bridge (`from_str` / `to_string`).
-- [docs/divergences.md](https://github.com/techouse/qs_rust/blob/main/docs/divergences.md) records the intentional `2.x` boundaries: host-object reflection, cycles, runtime bridge behavior, and other non-goals remain unsupported by design.
+- [docs/divergences.md](https://github.com/techouse/qs_rust/blob/main/docs/divergences.md) records the intentional `3.x` boundaries: host-object reflection, cycles, runtime bridge behavior, and other non-goals remain unsupported by design.
 - [docs/python_backend_readiness.md](https://github.com/techouse/qs_rust/blob/main/docs/python_backend_readiness.md) defines how the future `qs_codec` native backend should consume this crate and how the Python suite should validate `pure`, `rust`, and `auto` backends.
 - Merge, compact, finalization, and encode traversal are implemented iteratively to avoid recursion limits on deep inputs.
 
 ## Support Policy
 
 - The crate-wide MSRV is Rust `1.88`.
-- The support target for `2.x` is latest stable Rust plus the MSRV on Linux, macOS, and Windows.
+- The support target for `3.x` is latest stable Rust plus the MSRV on Linux, macOS, and Windows.
 - Optional features (`serde`, `chrono`, and `time`) follow the same support policy as the core crate. If a feature ever needs a newer compiler, the crate-wide MSRV should move with it instead of splitting policy.
 
 Special thanks to the authors of [qs](https://www.npmjs.com/package/qs) for JavaScript:

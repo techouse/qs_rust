@@ -2,6 +2,7 @@
 
 mod accumulate;
 mod flat;
+mod fold;
 mod keys;
 mod scalar;
 mod scan;

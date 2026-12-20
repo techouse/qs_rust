@@ -1,6 +1,6 @@
 //! Internal node tree used while decoding and merging structured data.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use indexmap::IndexMap;
 
@@ -31,6 +31,10 @@ pub(crate) enum Node {
         max_index: u64,
         /// Lazily tracked indices generated past `MAX_SAFE_ARRAY_INDEX`.
         generated_indices: Option<HashSet<u64>>,
+        /// Whether this began as an object or holds a named key, so it is an
+        /// object past the list limit rather than a stand-in for a list.
+        /// Only a list-like overflow object merges lists the way lists merge.
+        named: bool,
     },
     /// A map converted from a conflict array, tracking its next conflict index.
     ConflictObject {
@@ -59,18 +63,6 @@ impl Node {
         matches!(self, Self::Undefined)
     }
 
-    pub(crate) fn is_falsy_merge_source(&self) -> bool {
-        matches!(
-            self,
-            Self::Undefined
-                | Self::Value(Value::Null)
-                | Self::Value(Value::Bool(false))
-                | Self::Value(Value::I64(0))
-                | Self::Value(Value::U64(0))
-        ) || matches!(self, Self::Value(Value::F64(value)) if *value == 0.0 || value.is_nan())
-            || matches!(self, Self::Value(Value::String(text)) if text.is_empty())
-    }
-
     pub(crate) fn is_map_like(&self) -> bool {
         matches!(
             self,
@@ -87,64 +79,194 @@ impl Node {
     }
 }
 
-/// Carries the occupied count across scalar appends once a list first reaches its limit.
-#[derive(Clone, Debug, Default)]
+/// How far past its end a list may be written before it is kept sparsely.
+const SPARSE_GAP: usize = 32;
+
+/// The slots of a decode list, holes included.
+///
+/// A list is mostly holes when its indices are far apart or arrive from the top down, as in
+/// `a[999]=x&a[998]=y`. Such a list keeps only its elements, so building and merging it costs the
+/// elements it holds and not the index it reaches.
+#[derive(Clone, Debug)]
 pub(crate) struct ListItems {
-    items: Vec<Node>,
-    occupied: Option<usize>,
+    slots: Slots,
+}
+
+#[derive(Clone, Debug)]
+enum Slots {
+    Dense {
+        items: Vec<Node>,
+        /// Carries the occupied count across appends once a list first reaches its limit.
+        occupied: Option<usize>,
+    },
+    Sparse {
+        items: BTreeMap<usize, Node>,
+        len: usize,
+    },
+}
+
+impl Default for ListItems {
+    fn default() -> Self {
+        Self::new(Vec::new())
+    }
 }
 
 impl ListItems {
     pub(crate) fn new(items: Vec<Node>) -> Self {
         Self {
-            items,
-            occupied: None,
+            slots: Slots::Dense {
+                items,
+                occupied: None,
+            },
         }
     }
 
-    pub(crate) fn as_slice(&self) -> &[Node] {
-        &self.items
+    /// A list holding `item` at `index` and holes below it.
+    pub(crate) fn single(index: usize, item: Node) -> Self {
+        let mut list = Self::default();
+        list.place(index, item);
+        list
+    }
+
+    /// `[first]` followed by the slots of `rest`, as `[first].concat(rest)`.
+    pub(crate) fn prepend(first: Node, rest: Self) -> Self {
+        match rest.slots {
+            Slots::Dense { items, .. } => {
+                let mut merged = Vec::with_capacity(items.len().saturating_add(1));
+                merged.push(first);
+                merged.extend(items);
+                Self::new(merged)
+            }
+            Slots::Sparse { items, len } => {
+                let mut shifted: BTreeMap<usize, Node> = items
+                    .into_iter()
+                    .map(|(index, item)| (index + 1, item))
+                    .collect();
+                if !first.is_undefined() {
+                    shifted.insert(0, first);
+                }
+                Self {
+                    slots: Slots::Sparse {
+                        items: shifted,
+                        len: len + 1,
+                    },
+                }
+            }
+        }
     }
 
     pub(crate) fn len(&self) -> usize {
-        self.items.len()
+        match &self.slots {
+            Slots::Dense { items, .. } => items.len(),
+            Slots::Sparse { len, .. } => *len,
+        }
     }
 
+    /// The element at `index`; a hole is `None` or [`Node::Undefined`].
+    pub(crate) fn get(&self, index: usize) -> Option<&Node> {
+        match &self.slots {
+            Slots::Dense { items, .. } => items.get(index),
+            Slots::Sparse { items, .. } => items.get(&index),
+        }
+    }
+
+    /// Every slot, holes as [`Node::Undefined`].
     pub(crate) fn into_vec(self) -> Vec<Node> {
-        self.items
+        match self.slots {
+            Slots::Dense { items, .. } => items,
+            Slots::Sparse { items, len } => {
+                let mut dense = Vec::new();
+                dense.resize_with(len, || Node::Undefined);
+                for (index, item) in items {
+                    dense[index] = item;
+                }
+                dense
+            }
+        }
+    }
+
+    /// The elements with their indices, in index order, without the holes.
+    pub(crate) fn into_present(self) -> Vec<(usize, Node)> {
+        match self.slots {
+            Slots::Dense { items, .. } => items
+                .into_iter()
+                .enumerate()
+                .filter(|(_, item)| !item.is_undefined())
+                .collect(),
+            Slots::Sparse { items, .. } => items.into_iter().collect(),
+        }
     }
 
     pub(crate) fn occupied(&mut self) -> usize {
-        *self.occupied.get_or_insert_with(|| {
-            self.items
-                .iter()
-                .filter(|item| !item.is_undefined())
-                .count()
-        })
+        match &mut self.slots {
+            Slots::Dense { items, occupied } => *occupied
+                .get_or_insert_with(|| items.iter().filter(|item| !item.is_undefined()).count()),
+            Slots::Sparse { items, .. } => items.len(),
+        }
     }
 
     pub(crate) fn push(&mut self, item: Node) {
-        if let Some(occupied) = &mut self.occupied {
-            *occupied += usize::from(!item.is_undefined());
+        match &mut self.slots {
+            Slots::Dense { items, occupied } => {
+                if let Some(occupied) = occupied {
+                    *occupied += usize::from(!item.is_undefined());
+                }
+                items.push(item);
+            }
+            Slots::Sparse { items, len } => {
+                if !item.is_undefined() {
+                    items.insert(*len, item);
+                }
+                *len += 1;
+            }
         }
-        self.items.push(item);
     }
 
+    /// Writes `item` at `index`, growing the list as needed, and returns what was there.
     pub(crate) fn place(&mut self, index: usize, item: Node) -> Node {
-        if index >= self.items.len() {
-            self.items.resize_with(index + 1, || Node::Undefined);
+        if let Slots::Dense { items, .. } = &mut self.slots
+            // Bound the number of holes per write, even for geometrically growing gaps.
+            && index.saturating_sub(items.len()) > SPARSE_GAP
+        {
+            let len = items.len();
+            let sparse = std::mem::take(items)
+                .into_iter()
+                .enumerate()
+                .filter(|(_, item)| !item.is_undefined())
+                .collect();
+            self.slots = Slots::Sparse { items: sparse, len };
         }
-        let present = usize::from(!item.is_undefined());
-        let previous = std::mem::replace(&mut self.items[index], item);
-        if let Some(occupied) = &mut self.occupied {
-            *occupied = *occupied - usize::from(!previous.is_undefined()) + present;
+
+        match &mut self.slots {
+            Slots::Dense { items, occupied } => {
+                if index >= items.len() {
+                    items.resize_with(index + 1, || Node::Undefined);
+                }
+                let present = usize::from(!item.is_undefined());
+                let previous = std::mem::replace(&mut items[index], item);
+                if let Some(occupied) = occupied {
+                    *occupied = *occupied - usize::from(!previous.is_undefined()) + present;
+                }
+                previous
+            }
+            Slots::Sparse { items, len } => {
+                *len = (*len).max(index + 1);
+                let previous = if item.is_undefined() {
+                    items.remove(&index)
+                } else {
+                    items.insert(index, item)
+                };
+                previous.unwrap_or(Node::Undefined)
+            }
         }
-        previous
     }
 }
 
 impl PartialEq for ListItems {
     fn eq(&self, other: &Self) -> bool {
-        self.items == other.items
+        self.len() == other.len() && self.clone().into_present() == other.clone().into_present()
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -22,8 +22,9 @@ fn append_preserves_materialized_path_segments() {
 #[test]
 fn append_and_component_helpers_preserve_materialized_segments() {
     let root = KeyPathNode::from_raw("user");
-    let same = root.append_dot_component("");
-    assert!(Rc::ptr_eq(&root.0, &same.0));
+    // an empty component still adds its dot, as Node `qs` does (`a.` for `{ a: { '': 1 } }`)
+    assert_eq!(root.append_dot_component("").materialize(), "user.");
+    assert!(Rc::ptr_eq(&root.0, &root.clone().0));
 
     let dotted = root.append_dot_component("first%2Elast");
     assert_eq!(dotted.materialize(), "user.first%2Elast");

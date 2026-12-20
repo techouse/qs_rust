@@ -55,6 +55,13 @@ impl DefaultAccumulator {
         }
     }
 
+    pub(super) fn contains_key(&self, key: &str) -> bool {
+        match self {
+            Self::Direct(entries) => entries.contains_key(key),
+            Self::Parsed(entries) => entries.contains_key(key),
+        }
+    }
+
     pub(super) fn into_flat_values(self) -> FlatValues {
         match self {
             Self::Direct(entries) => FlatValues::Concrete(entries),
@@ -142,6 +149,13 @@ impl FlatValues {
         match self {
             Self::Concrete(entries) => entries.is_empty(),
             Self::Parsed(entries) => entries.is_empty(),
+        }
+    }
+
+    pub(super) fn contains_key(&self, key: &str) -> bool {
+        match self {
+            Self::Concrete(entries) => entries.contains_key(key),
+            Self::Parsed(entries) => entries.contains_key(key),
         }
     }
 
