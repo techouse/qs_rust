@@ -1,13 +1,14 @@
 //! Scan entrypoints that choose the appropriate raw parsing strategy.
 
 use crate::error::DecodeError;
-use crate::options::{DecodeOptions, Delimiter};
+use crate::options::{DecodeOptions, Delimiter, Duplicates};
 
 use super::super::accumulate::{
     process_query_part_custom, process_query_part_default, process_scanned_part_custom,
     process_scanned_part_default, process_scanned_part_default_accumulator,
 };
 use super::super::flat::{DefaultAccumulator, FlatValues, ParsedInput};
+use super::super::fold::{ScanTracker, fold_bracket_spellings};
 use super::metadata::ScannedPart;
 use super::parts::{
     estimate_part_capacity, scan_default_parts_by_byte_delimiter, scan_string_parts,
@@ -58,6 +59,14 @@ fn splits_through_encoded_brackets(input: &str, options: &DecodeOptions) -> bool
         Delimiter::Regex(_) => true,
     };
     affected && contains_encoded_bracket(input.as_bytes())
+}
+
+fn should_track_bracket_folding(input: &str, options: &DecodeOptions) -> bool {
+    options.duplicates == Duplicates::Combine
+        && options.parse_lists
+        && (options.decoder().is_some()
+            || input.contains("[]")
+            || contains_encoded_bracket(input.as_bytes()))
 }
 
 fn contains_encoded_bracket(bytes: &[u8]) -> bool {
@@ -174,8 +183,7 @@ fn parse_bounded_parts(input: &str, options: &DecodeOptions) -> Result<ParsedInp
     };
 
     let mut values = FlatValues::parsed();
-    let mut token_count = 0;
-    let mut has_any_structured_syntax = false;
+    let mut tracker = ScanTracker::new(should_track_bracket_folding(input, options));
     // Split slices arrive in order. Advance across each raw byte at most once, including
     // any encoded brackets consumed by the delimiter. No per-escape index is needed.
     let mut raw_position = 0;
@@ -216,8 +224,7 @@ fn parse_bounded_parts(input: &str, options: &DecodeOptions) -> Result<ParsedInp
                 effective_charset,
                 options,
                 &mut values,
-                &mut token_count,
-                &mut has_any_structured_syntax,
+                &mut tracker,
             )?;
         } else {
             let process = if options.decoder().is_none() {
@@ -225,19 +232,17 @@ fn parse_bounded_parts(input: &str, options: &DecodeOptions) -> Result<ParsedInp
             } else {
                 process_query_part_custom
             };
-            process(
-                part,
-                effective_charset,
-                options,
-                &mut values,
-                &mut token_count,
-                &mut has_any_structured_syntax,
-            )?;
+            process(part, effective_charset, options, &mut values, &mut tracker)?;
         }
+    }
+    if let Some(log) = tracker.fold_log
+        && log.has_pair()
+    {
+        fold_bracket_spellings(&mut values, log, options)?;
     }
     Ok(ParsedInput {
         values,
-        has_any_structured_syntax,
+        has_any_structured_syntax: tracker.has_any_structured_syntax,
     })
 }
 
@@ -274,8 +279,7 @@ fn parse_string_query_string_values(
     } else {
         options
     };
-    let mut token_count = 0usize;
-    let mut has_any_structured_syntax = false;
+    let mut tracker = ScanTracker::new(should_track_bracket_folding(input, options));
     let segments = segments.into_iter().filter(|s| !s.is_empty());
     if options.decoder().is_none() {
         let mut values = if delimiter.len() == 1 {
@@ -295,8 +299,7 @@ fn parse_string_query_string_values(
                     effective_charset,
                     options,
                     &mut values,
-                    &mut token_count,
-                    &mut has_any_structured_syntax,
+                    &mut tracker,
                 )?;
             } else {
                 scan_string_parts(input, delimiter, |part| {
@@ -305,33 +308,36 @@ fn parse_string_query_string_values(
                         effective_charset,
                         options,
                         &mut values,
-                        &mut token_count,
-                        &mut has_any_structured_syntax,
+                        &mut tracker,
                     )
                 })?;
             }
         }
+        let mut flat_values = values.into_flat_values();
+        if let Some(log) = tracker.fold_log
+            && log.has_pair()
+        {
+            fold_bracket_spellings(&mut flat_values, log, options)?;
+        }
         return Ok(ParsedInput {
-            values: values.into_flat_values(),
-            has_any_structured_syntax,
+            values: flat_values,
+            has_any_structured_syntax: tracker.has_any_structured_syntax,
         });
     }
 
     let mut values = FlatValues::parsed();
     for input in segments {
         scan_string_parts(input, delimiter, |part| {
-            process_scanned_part_custom(
-                part,
-                effective_charset,
-                options,
-                &mut values,
-                &mut token_count,
-                &mut has_any_structured_syntax,
-            )
+            process_scanned_part_custom(part, effective_charset, options, &mut values, &mut tracker)
         })?;
+    }
+    if let Some(log) = tracker.fold_log
+        && log.has_pair()
+    {
+        fold_bracket_spellings(&mut values, log, options)?;
     }
     Ok(ParsedInput {
         values,
-        has_any_structured_syntax,
+        has_any_structured_syntax: tracker.has_any_structured_syntax,
     })
 }

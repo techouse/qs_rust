@@ -21,6 +21,7 @@ fn list_builders_cover_limit_overflow_and_segment_decoding() {
         Charset::Utf8,
         &DecodeOptions::new().with_comma(true).with_list_limit(2),
         0,
+        None,
     )
     .unwrap()
     .into_node();
@@ -92,6 +93,7 @@ fn direct_and_custom_builders_cover_suffix_and_null_paths() {
         &DecodeOptions::new(),
         0,
         DefaultStorageMode::ForceParsed,
+        None,
     )
     .unwrap();
     assert!(matches!(default_value, ParsedFlatValue::Parsed { .. }));
@@ -102,6 +104,7 @@ fn direct_and_custom_builders_cover_suffix_and_null_paths() {
         Charset::Utf8,
         &DecodeOptions::new().with_strict_null_handling(true),
         0,
+        None,
     )
     .unwrap();
     assert!(matches!(
@@ -115,6 +118,7 @@ fn direct_and_custom_builders_cover_suffix_and_null_paths() {
         Charset::Utf8,
         &DecodeOptions::new().with_strict_null_handling(true),
         0,
+        None,
     )
     .unwrap();
     assert_eq!(custom_null.into_node(), Node::Value(Value::Null));
@@ -125,6 +129,7 @@ fn direct_and_custom_builders_cover_suffix_and_null_paths() {
         Charset::Utf8,
         &DecodeOptions::new(),
         0,
+        None,
     )
     .unwrap();
     assert_eq!(custom_empty.into_node(), scalar(""));
@@ -135,6 +140,7 @@ fn direct_and_custom_builders_cover_suffix_and_null_paths() {
         Charset::Utf8,
         &DecodeOptions::new().with_comma(true),
         0,
+        None,
     )
     .unwrap();
     assert!(matches!(
@@ -173,6 +179,7 @@ fn builder_limit_and_custom_array_decode_edges_are_covered() {
                 },
             ))),
         0,
+        None,
     )
     .unwrap();
     assert_eq!(
@@ -189,6 +196,7 @@ fn bracketed_comma_groups_overflow_at_zero_outer_items() {
         Charset::Utf8,
         &DecodeOptions::new().with_comma(true).with_list_limit(0),
         0,
+        None,
     )
     .unwrap()
     .into_node();
@@ -258,6 +266,7 @@ fn build_helpers_accept_zero_current_length_at_zero_limit_and_enforce_u64_length
                 Charset::Utf8,
                 &strict_options,
                 large_len,
+                None,
             )
             .unwrap_err()
             .is_list_limit_exceeded()
@@ -269,6 +278,7 @@ fn build_helpers_accept_zero_current_length_at_zero_limit_and_enforce_u64_length
                 Charset::Utf8,
                 &strict_options,
                 large_len,
+                None,
             )
             .unwrap_err()
             .is_list_limit_exceeded()

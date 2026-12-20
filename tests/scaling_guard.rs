@@ -39,21 +39,38 @@ fn expected(name: &str, count: usize) -> Value {
                 .collect(),
         ),
         "one nested sparse list" => Value::Array(vec![flat()]),
-        "duplicates" | "brackets push" | "indexed" | "sparse" => flat(),
+        "duplicates" | "brackets push" | "indexed" | "sparse" | "folded hot pair" => flat(),
+        "folded many pairs" => {
+            let half = count / 2;
+            Value::Object(
+                (0..half)
+                    .map(|i| (format!("k{i}"), Value::Array(vec![text(i), text(i + half)])))
+                    .collect(),
+            )
+        }
         _ => panic!("missing expectation for {name}"),
     }
 }
 
-fn best_of_five(name: &str, count: usize, part: Part, options: &DecodeOptions) -> Duration {
-    let query = (0..count).map(part).collect::<Vec<_>>().join("&");
+fn best_of_five(
+    name: &str,
+    count: usize,
+    build: impl Fn(usize) -> String,
+    options: &DecodeOptions,
+) -> Duration {
+    let query = build(count);
     let expected = expected(name, count);
     (0..5)
         .map(|_| {
             let start = Instant::now();
             let decoded = decode(&query, options).expect("workload should decode");
             let elapsed = start.elapsed();
-            assert_eq!(decoded.len(), 1);
-            assert_eq!(decoded.get("a"), Some(&expected), "{name}");
+            if name == "folded many pairs" {
+                assert_eq!(Value::Object(decoded), expected, "{name}");
+            } else {
+                assert_eq!(decoded.len(), 1);
+                assert_eq!(decoded.get("a"), Some(&expected), "{name}");
+            }
             elapsed
         })
         .min()
@@ -63,9 +80,16 @@ fn best_of_five(name: &str, count: usize, part: Part, options: &DecodeOptions) -
 #[test]
 #[ignore = "timing-based; run in release with --ignored"]
 fn decode_time_grows_about_linearly_with_the_parameter_count() {
-    let workloads: [(&str, Part); 8] = [
+    let workloads: [(&str, Part); 9] = [
         ("duplicates", |index| format!("a={index}")),
         ("brackets push", |index| format!("a[]={index}")),
+        ("folded hot pair", |index| {
+            if index % 2 == 0 {
+                format!("a={index}")
+            } else {
+                format!("a[]={index}")
+            }
+        }),
         ("indexed", |index| format!("a[{index}]={index}")),
         ("reversed", |index| {
             format!("a[{}]={index}", 1_000_000 - index)
@@ -92,8 +116,18 @@ fn decode_time_grows_about_linearly_with_the_parameter_count() {
 
     for (decoder, options) in [("default", &options), ("custom", &custom)] {
         for (name, part) in workloads {
-            let small = best_of_five(name, 4_000, part, options);
-            let large = best_of_five(name, 16_000, part, options);
+            let small = best_of_five(
+                name,
+                4_000,
+                |count| (0..count).map(part).collect::<Vec<_>>().join("&"),
+                options,
+            );
+            let large = best_of_five(
+                name,
+                16_000,
+                |count| (0..count).map(part).collect::<Vec<_>>().join("&"),
+                options,
+            );
             let ratio = large.as_secs_f64() / small.as_secs_f64();
             assert!(
                 ratio < 10.0,
@@ -101,5 +135,23 @@ fn decode_time_grows_about_linearly_with_the_parameter_count() {
                  ({small:?} -> {large:?})"
             );
         }
+
+        // k distinct plain keys followed by their k `[]` companions (exposes O(k^2) removal).
+        let build_many_pairs: fn(usize) -> String = |count| {
+            let half = count / 2;
+            (0..half)
+                .map(|i| format!("k{i}={i}"))
+                .chain((0..half).map(|i| format!("k{i}[]={}", i + half)))
+                .collect::<Vec<_>>()
+                .join("&")
+        };
+        let small = best_of_five("folded many pairs", 4_000, build_many_pairs, options);
+        let large = best_of_five("folded many pairs", 16_000, build_many_pairs, options);
+        let ratio = large.as_secs_f64() / small.as_secs_f64();
+        assert!(
+            ratio < 10.0,
+            "folded many pairs ({decoder} decoder): 4x the parameters took {ratio:.1}x as long \
+             ({small:?} -> {large:?})"
+        );
     }
 }

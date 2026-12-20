@@ -10,6 +10,7 @@ use super::super::flat::{
     DefaultAccumulator, DefaultStorageMode, DirectInsertOutcome, FlatValues, ParsedFlatValue,
     value_list_length_for_combine,
 };
+use super::super::fold::ScanTracker;
 use super::super::keys::key_might_be_structured;
 use super::super::scalar::{decode_component, decode_scalar_with_known_flags};
 use super::super::scan::ScannedPart;
@@ -28,16 +29,14 @@ pub(in crate::decode) fn process_query_part_default(
     effective_charset: Charset,
     options: &DecodeOptions,
     values: &mut FlatValues,
-    token_count: &mut usize,
-    has_any_structured_syntax: &mut bool,
+    tracker: &mut ScanTracker,
 ) -> Result<(), DecodeError> {
     process_scanned_part_default_with_mode(
         ScannedPart::new(part),
         effective_charset,
         options,
         values,
-        token_count,
-        has_any_structured_syntax,
+        tracker,
         DefaultStorageMode::ForceParsed,
     )
 }
@@ -47,16 +46,14 @@ pub(in crate::decode) fn process_query_part_custom(
     effective_charset: Charset,
     options: &DecodeOptions,
     values: &mut FlatValues,
-    token_count: &mut usize,
-    has_any_structured_syntax: &mut bool,
+    tracker: &mut ScanTracker,
 ) -> Result<(), DecodeError> {
     process_scanned_part_custom(
         ScannedPart::new(part),
         effective_charset,
         options,
         values,
-        token_count,
-        has_any_structured_syntax,
+        tracker,
     )
 }
 
@@ -65,16 +62,14 @@ pub(in crate::decode) fn process_scanned_part_default(
     effective_charset: Charset,
     options: &DecodeOptions,
     values: &mut FlatValues,
-    token_count: &mut usize,
-    has_any_structured_syntax: &mut bool,
+    tracker: &mut ScanTracker,
 ) -> Result<(), DecodeError> {
     process_scanned_part_default_with_mode(
         part,
         effective_charset,
         options,
         values,
-        token_count,
-        has_any_structured_syntax,
+        tracker,
         DefaultStorageMode::ForceParsed,
     )
 }
@@ -84,10 +79,9 @@ pub(in crate::decode) fn process_scanned_part_default_accumulator(
     effective_charset: Charset,
     options: &DecodeOptions,
     values: &mut DefaultAccumulator,
-    token_count: &mut usize,
-    has_any_structured_syntax: &mut bool,
+    tracker: &mut ScanTracker,
 ) -> Result<(), DecodeError> {
-    if !advance_token_count(token_count, options)?
+    if !advance_token_count(&mut tracker.token_count, options)?
         || (options.charset_sentinel && part.is_charset_sentinel)
     {
         return Ok(());
@@ -103,11 +97,17 @@ pub(in crate::decode) fn process_scanned_part_default_accumulator(
     if decoded_key.is_empty() {
         return Ok(());
     }
-    update_structured_syntax_flag(part, &decoded_key, options, has_any_structured_syntax);
+    update_structured_syntax_flag(
+        part,
+        &decoded_key,
+        options,
+        &mut tracker.has_any_structured_syntax,
+    );
     let duplicates = effective_duplicates_for_part(part, options);
 
     match values {
         DefaultAccumulator::Direct(_) => {
+            let mut was_vacant = false;
             let action = {
                 let DefaultAccumulator::Direct(entries) = values else {
                     unreachable!("direct accumulator should still be direct")
@@ -115,7 +115,19 @@ pub(in crate::decode) fn process_scanned_part_default_accumulator(
 
                 match entries.entry(decoded_key) {
                     Entry::Vacant(entry) => {
-                        match build_direct_value(raw_value, part, effective_charset, options, 0)? {
+                        let built = build_direct_value(
+                            raw_value,
+                            part,
+                            effective_charset,
+                            options,
+                            0,
+                            tracker
+                                .fold_log
+                                .as_mut()
+                                .map(|log| (entry.key().as_str(), log)),
+                        )?;
+                        was_vacant = true;
+                        match built {
                             DirectBuiltValue::Concrete(value) => {
                                 entry.insert(value);
                                 DirectInsertOutcome::Done
@@ -141,6 +153,7 @@ pub(in crate::decode) fn process_scanned_part_default_accumulator(
                                 effective_charset,
                                 options,
                                 0,
+                                None,
                             )? {
                                 DirectBuiltValue::Concrete(value) => {
                                     *entry.get_mut() = value;
@@ -163,6 +176,10 @@ pub(in crate::decode) fn process_scanned_part_default_accumulator(
                                 effective_charset,
                                 options,
                                 current_length,
+                                tracker
+                                    .fold_log
+                                    .as_mut()
+                                    .map(|log| (entry.key().as_str(), log)),
                             )? {
                                 DirectBuiltValue::Concrete(value) => {
                                     if try_combine_direct_values(entry.get_mut(), &value, options)?
@@ -190,7 +207,7 @@ pub(in crate::decode) fn process_scanned_part_default_accumulator(
             };
 
             match action {
-                DirectInsertOutcome::Done => Ok(()),
+                DirectInsertOutcome::Done => {}
                 DirectInsertOutcome::PromoteInsert {
                     key,
                     value,
@@ -198,15 +215,24 @@ pub(in crate::decode) fn process_scanned_part_default_accumulator(
                 } => {
                     let entries = values.ensure_parsed();
                     if via_duplicates {
-                        insert_value_with_duplicates(entries.entry(key), value, options, duplicates)
+                        insert_value_with_duplicates(
+                            entries.entry(key),
+                            value,
+                            options,
+                            duplicates,
+                        )?;
                     } else {
                         entries.insert(key, value);
-                        Ok(())
                     }
                 }
             }
+            if was_vacant && let Some(log) = tracker.fold_log.as_mut() {
+                log.note_last_new_key(|key| values.contains_key(key));
+            }
+            Ok(())
         }
         DefaultAccumulator::Parsed(entries) => {
+            let was_vacant = !entries.contains_key(&decoded_key);
             let current_length = if matches!(duplicates, Duplicates::Combine) {
                 entries
                     .get(&decoded_key)
@@ -221,8 +247,16 @@ pub(in crate::decode) fn process_scanned_part_default_accumulator(
                 options,
                 current_length,
                 DefaultStorageMode::PreferConcrete,
+                tracker
+                    .fold_log
+                    .as_mut()
+                    .map(|log| (decoded_key.as_str(), log)),
             )?;
-            insert_value_with_duplicates(entries.entry(decoded_key), value, options, duplicates)
+            insert_value_with_duplicates(entries.entry(decoded_key), value, options, duplicates)?;
+            if was_vacant && let Some(log) = tracker.fold_log.as_mut() {
+                log.note_last_new_key(|key| entries.contains_key(key));
+            }
+            Ok(())
         }
     }
 }
@@ -232,9 +266,9 @@ pub(in crate::decode) fn process_plain_part_default(
     split_pos: Option<usize>,
     options: &DecodeOptions,
     values: &mut DefaultAccumulator,
-    token_count: &mut usize,
+    tracker: &mut ScanTracker,
 ) -> Result<(), DecodeError> {
-    if !advance_token_count(token_count, options)? {
+    if !advance_token_count(&mut tracker.token_count, options)? {
         return Ok(());
     }
 
@@ -255,6 +289,7 @@ pub(in crate::decode) fn process_plain_part_default(
 
     match values {
         DefaultAccumulator::Direct(_) => {
+            let mut was_vacant = false;
             let action = {
                 let DefaultAccumulator::Direct(entries) = values else {
                     unreachable!("direct accumulator should still be direct")
@@ -262,7 +297,15 @@ pub(in crate::decode) fn process_plain_part_default(
 
                 match entries.entry(decoded_key) {
                     Entry::Vacant(entry) => {
-                        entry.insert(build_plain_value(raw_value, options));
+                        let value = build_plain_value(raw_value, options);
+                        if let Some(log) = tracker.fold_log.as_mut() {
+                            log.record(
+                                entry.key().clone(),
+                                ParsedFlatValue::concrete(value.clone()),
+                            );
+                        }
+                        entry.insert(value);
+                        was_vacant = true;
                         DirectInsertOutcome::Done
                     }
                     Entry::Occupied(mut entry) => match options.duplicates {
@@ -276,6 +319,12 @@ pub(in crate::decode) fn process_plain_part_default(
                         }
                         Duplicates::Combine => {
                             let value = build_plain_value(raw_value, options);
+                            if let Some(log) = tracker.fold_log.as_mut() {
+                                log.record(
+                                    entry.key().clone(),
+                                    ParsedFlatValue::concrete(value.clone()),
+                                );
+                            }
                             if try_combine_direct_values(entry.get_mut(), &value, options)? {
                                 DirectInsertOutcome::Done
                             } else {
@@ -291,7 +340,7 @@ pub(in crate::decode) fn process_plain_part_default(
             };
 
             match action {
-                DirectInsertOutcome::Done => Ok(()),
+                DirectInsertOutcome::Done => {}
                 DirectInsertOutcome::PromoteInsert {
                     key,
                     value,
@@ -299,13 +348,16 @@ pub(in crate::decode) fn process_plain_part_default(
                 } => {
                     let entries = values.ensure_parsed();
                     if via_duplicates {
-                        insert_value(entries.entry(key), value, options)
+                        insert_value(entries.entry(key), value, options)?;
                     } else {
                         entries.insert(key, value);
-                        Ok(())
                     }
                 }
             }
+            if was_vacant && let Some(log) = tracker.fold_log.as_mut() {
+                log.note_last_new_key(|key| values.contains_key(key));
+            }
+            Ok(())
         }
         DefaultAccumulator::Parsed(entries) => {
             if matches!(options.duplicates, Duplicates::First) && entries.contains_key(&decoded_key)
@@ -313,11 +365,23 @@ pub(in crate::decode) fn process_plain_part_default(
                 validate_incoming_comma_limit_str(raw_value, options)?;
                 return Ok(());
             }
+            let was_vacant = !entries.contains_key(&decoded_key);
+            let value = build_plain_value(raw_value, options);
+            if let Some(log) = tracker.fold_log.as_mut() {
+                log.record(
+                    decoded_key.clone(),
+                    ParsedFlatValue::concrete(value.clone()),
+                );
+            }
             insert_value(
                 entries.entry(decoded_key),
-                ParsedFlatValue::concrete(build_plain_value(raw_value, options)),
+                ParsedFlatValue::concrete(value),
                 options,
-            )
+            )?;
+            if was_vacant && let Some(log) = tracker.fold_log.as_mut() {
+                log.note_last_new_key(|key| entries.contains_key(key));
+            }
+            Ok(())
         }
     }
 }
@@ -327,11 +391,10 @@ fn process_scanned_part_default_with_mode(
     effective_charset: Charset,
     options: &DecodeOptions,
     values: &mut FlatValues,
-    token_count: &mut usize,
-    has_any_structured_syntax: &mut bool,
+    tracker: &mut ScanTracker,
     mode: DefaultStorageMode,
 ) -> Result<(), DecodeError> {
-    if !advance_token_count(token_count, options)?
+    if !advance_token_count(&mut tracker.token_count, options)?
         || (options.charset_sentinel && part.is_charset_sentinel)
     {
         return Ok(());
@@ -347,12 +410,18 @@ fn process_scanned_part_default_with_mode(
     if decoded_key.is_empty() {
         return Ok(());
     }
-    update_structured_syntax_flag(part, &decoded_key, options, has_any_structured_syntax);
+    update_structured_syntax_flag(
+        part,
+        &decoded_key,
+        options,
+        &mut tracker.has_any_structured_syntax,
+    );
     let duplicates = effective_duplicates_for_part(part, options);
 
     if matches!(mode, DefaultStorageMode::PreferConcrete)
         && matches!(values, FlatValues::Concrete(_))
     {
+        let mut was_vacant = false;
         let (key, value, via_duplicates) = {
             let FlatValues::Concrete(entries) = values else {
                 unreachable!("prefer-concrete fast path should start on concrete storage")
@@ -360,11 +429,25 @@ fn process_scanned_part_default_with_mode(
 
             match entries.entry(decoded_key) {
                 Entry::Vacant(entry) => {
-                    let value =
-                        build_default_value(raw_value, part, effective_charset, options, 0, mode)?;
+                    let value = build_default_value(
+                        raw_value,
+                        part,
+                        effective_charset,
+                        options,
+                        0,
+                        mode,
+                        tracker
+                            .fold_log
+                            .as_mut()
+                            .map(|log| (entry.key().as_str(), log)),
+                    )?;
+                    was_vacant = true;
                     match value {
                         ParsedFlatValue::Concrete(value) => {
                             entry.insert(value);
+                            if let Some(log) = tracker.fold_log.as_mut() {
+                                log.note_last_new_key(|key| entries.contains_key(key));
+                            }
                             return Ok(());
                         }
                         parsed => (entry.key().clone(), parsed, false),
@@ -383,6 +466,7 @@ fn process_scanned_part_default_with_mode(
                             options,
                             0,
                             mode,
+                            None,
                         )?;
                         match value {
                             ParsedFlatValue::Concrete(value) => {
@@ -401,6 +485,10 @@ fn process_scanned_part_default_with_mode(
                             options,
                             current_length,
                             mode,
+                            tracker
+                                .fold_log
+                                .as_mut()
+                                .map(|log| (entry.key().as_str(), log)),
                         )?;
                         (entry.key().clone(), value, true)
                     }
@@ -414,9 +502,13 @@ fn process_scanned_part_default_with_mode(
         } else {
             entries.insert(key, value);
         }
+        if was_vacant && let Some(log) = tracker.fold_log.as_mut() {
+            log.note_last_new_key(|key| entries.contains_key(key));
+        }
         return Ok(());
     }
 
+    let was_vacant = !values.contains_key(&decoded_key);
     let current_length = if matches!(duplicates, Duplicates::Combine) {
         values.get_list_length_for_combine(&decoded_key)
     } else {
@@ -429,8 +521,15 @@ fn process_scanned_part_default_with_mode(
         options,
         current_length,
         mode,
+        tracker
+            .fold_log
+            .as_mut()
+            .map(|log| (decoded_key.as_str(), log)),
     )?;
     insert_default_value_with_duplicates(values, decoded_key, value, options, duplicates)?;
+    if was_vacant && let Some(log) = tracker.fold_log.as_mut() {
+        log.note_last_new_key(|key| values.contains_key(key));
+    }
 
     Ok(())
 }
@@ -440,10 +539,9 @@ pub(in crate::decode) fn process_scanned_part_custom(
     effective_charset: Charset,
     options: &DecodeOptions,
     values: &mut FlatValues,
-    token_count: &mut usize,
-    has_any_structured_syntax: &mut bool,
+    tracker: &mut ScanTracker,
 ) -> Result<(), DecodeError> {
-    if !advance_token_count(token_count, options)?
+    if !advance_token_count(&mut tracker.token_count, options)?
         || (options.charset_sentinel && part.is_charset_sentinel)
     {
         return Ok(());
@@ -455,9 +553,12 @@ pub(in crate::decode) fn process_scanned_part_custom(
     if decoded_key.is_empty() {
         return Ok(());
     }
-    update_structured_syntax_flag(part, &decoded_key, options, has_any_structured_syntax);
+    if !tracker.has_any_structured_syntax && key_might_be_structured(&decoded_key, options) {
+        tracker.has_any_structured_syntax = true;
+    }
     let duplicates = effective_duplicates_for_part(part, options);
 
+    let mut was_vacant = false;
     match values.ensure_parsed().entry(decoded_key) {
         Entry::Occupied(mut entry) => {
             if matches!(duplicates, Duplicates::First) {
@@ -470,14 +571,37 @@ pub(in crate::decode) fn process_scanned_part_custom(
             } else {
                 0
             };
-            let value =
-                build_custom_value(raw_value, part, effective_charset, options, current_length)?;
+            let value = build_custom_value(
+                raw_value,
+                part,
+                effective_charset,
+                options,
+                current_length,
+                tracker
+                    .fold_log
+                    .as_mut()
+                    .map(|log| (entry.key().as_str(), log)),
+            )?;
             insert_occupied_value_with_duplicates(&mut entry, value, options, duplicates)?;
         }
         Entry::Vacant(entry) => {
-            let value = build_custom_value(raw_value, part, effective_charset, options, 0)?;
+            let value = build_custom_value(
+                raw_value,
+                part,
+                effective_charset,
+                options,
+                0,
+                tracker
+                    .fold_log
+                    .as_mut()
+                    .map(|log| (entry.key().as_str(), log)),
+            )?;
             entry.insert(value);
+            was_vacant = true;
         }
+    }
+    if was_vacant && let Some(log) = tracker.fold_log.as_mut() {
+        log.note_last_new_key(|key| values.contains_key(key));
     }
 
     Ok(())
