@@ -12,6 +12,7 @@
 | --- | --- | --- | --- |
 | Parameter counting includes skipped charset sentinel parameters and empty-key pairs | Node-compatible default | Kept | `tests/divergences.rs`, `tests/parity_decode.rs` |
 | Top-level dotted keys normalize before `depth = 0` preservation when `allow_dots = true` | Node-compatible default | Kept | `tests/divergences.rs`, `tests/parity_decode.rs` |
+| Plain and `[]` values of one key (`a=1&a[]=2&a=3`) | Node-compatible default (upstream `0ca5fa89`, after `6.17.2`) | Kept in input order: `1`, `2`, `3`. The `6.17.2` release groups them by spelling: `1`, `3`, `2` | `tests/node_6_17_2.rs` |
 | Negative or infinite limits (`depth`, `listLimit`, `parameterLimit`) from dynamic ports | Unsupported in Rust | Rejected at the type level (`usize`) | `tests/porting_ledger.md` |
 | Prototype/plain-object/null-prototype host behavior from Node | Unsupported in Rust | Not modeled | `tests/porting_ledger.md` |
 | Arbitrary host-object graphs, cycles, reflection-heavy map/object coercions | Unsupported in Rust | Not modeled | `tests/porting_ledger.md` |
