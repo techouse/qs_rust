@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 use indexmap::IndexMap;
 use qs_rust::{
     Charset, DecodeDecoder, DecodeKind, DecodeOptions, Delimiter, EncodeFilter, EncodeOptions,
-    FilterResult, FunctionFilter, ListFormat, Value, decode, encode,
+    FilterResult, FunctionFilter, ListFormat, Value, decode, decode_pairs, encode,
 };
 use regex::Regex;
 
@@ -380,4 +380,32 @@ fn a_custom_decoder_receives_percent_encoded_brackets_as_written() {
             .into()
         );
     }
+}
+
+#[test]
+fn a_map_from_an_earlier_decode_is_an_ordinary_map_under_a_strict_limit() {
+    // `x[21]=old` is past `list_limit`, so `x` is a map. Node remembers that on the object and,
+    // handed back by a custom decoder as the later value (`a=s&a=S`), spreads it without a limit
+    // check: `{a: {0: 's', 22: 'old'}}` with `arrayLimit: 1`. A Rust `Value` carries no mark.
+    let earlier = decode("x[21]=old", &DecodeOptions::new()).unwrap();
+    let pairs = || {
+        [
+            ("a".to_owned(), Value::String("s".to_owned())),
+            ("a".to_owned(), earlier["x"].clone()),
+        ]
+    };
+    let strict = DecodeOptions::new()
+        .with_list_limit(1)
+        .with_throw_on_limit_exceeded(true);
+    assert!(
+        decode_pairs(pairs(), &strict)
+            .unwrap_err()
+            .is_list_limit_exceeded()
+    );
+
+    let roomy = strict.with_list_limit(2);
+    assert_eq!(
+        decode_pairs(pairs(), &roomy).unwrap()["a"],
+        Value::Array(vec![Value::String("s".to_owned()), earlier["x"].clone()])
+    );
 }
