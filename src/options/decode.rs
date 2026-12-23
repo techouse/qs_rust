@@ -122,6 +122,12 @@ impl DecodeOptions {
     }
 
     /// Enables or disables sparse list preservation.
+    ///
+    /// With sparse lists kept, every hole is written out as [`crate::Value::Null`],
+    /// so memory follows the highest index of each list below
+    /// [`Self::list_limit`], not the number of values. With a very large limit,
+    /// one key can ask for more memory than there is, and decoding then panics
+    /// or aborts instead of returning a [`DecodeError`].
     pub fn with_allow_sparse_lists(mut self, allow_sparse_lists: bool) -> Self {
         self.allow_sparse_lists = allow_sparse_lists;
         self
