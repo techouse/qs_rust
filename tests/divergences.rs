@@ -208,6 +208,28 @@ fn numeric_entities_past_the_code_point_range_are_replacement_characters_in_iso8
 }
 
 #[test]
+fn hexadecimal_numeric_entities_are_decoded_in_iso88591_mode() {
+    // Node `qs` 6.17.2 reads decimal entities only and leaves every one of these as written.
+    let options = DecodeOptions::new()
+        .with_charset(Charset::Iso88591)
+        .with_interpret_numeric_entities(true);
+    for (query, expected) in [
+        ("a=%26%23x41%3B", "A"),
+        ("a=%26%23X41%3B", "A"),
+        ("a=%26%23xD83D%3B%26%23xDE00%3B", "\u{1F600}"),
+        ("a=%26%23xD800%3B", "\u{FFFD}"),
+        ("a=%26%23x110000%3B", "\u{FFFD}"),
+    ] {
+        let decoded = decode(query, &options).unwrap();
+        assert_eq!(
+            decoded.get("a"),
+            Some(&Value::String(expected.to_owned())),
+            "{query}"
+        );
+    }
+}
+
+#[test]
 fn d7_iso88591_whatwg_keeps_rust_latin1_byte_encoding_and_single_codepoint_entities() {
     let encoded = encode(
         &Value::Object(IndexMap::from([(
@@ -318,5 +340,44 @@ fn rust_regex_delimiter_drops_what_capture_groups_match() {
             .with_parameter_limit(2)
             .with_throw_on_limit_exceeded(true);
         assert_eq!(decode("a=1&b=2", &options).unwrap(), expected, "{pattern}");
+    }
+}
+
+#[test]
+fn a_custom_decoder_receives_percent_encoded_brackets_as_written() {
+    // Node replaces `%5B` and `%5D` before it calls the decoder, so with a decoder that returns its
+    // input `a%5B0%5D=x` is `{a: ['x']}` there and `a=%5Bhi%5D` is `{a: '[hi]'}`.
+    let options =
+        DecodeOptions::new().with_decoder(Some(DecodeDecoder::new(|input, _, _| input.to_owned())));
+    let text = |value: &str| Value::String(value.to_owned());
+    for delimiter in [
+        Delimiter::String("&".to_owned()),
+        Delimiter::String(";".to_owned()),
+        Delimiter::String("b".to_owned()),
+        Delimiter::String("5".to_owned()),
+        Delimiter::Regex(Regex::new("[;b]").unwrap()),
+    ] {
+        let options = options.clone().with_delimiter(delimiter);
+        let key = decode("a%5B0%5D=x", &options).unwrap();
+        assert_eq!(key.get("a%5B0%5D"), Some(&text("x")), "{key:?}");
+        let value = decode("a=%5Bhi%5D", &options).unwrap();
+        assert_eq!(value.get("a"), Some(&text("%5Bhi%5D")), "{value:?}");
+    }
+    // A `[` delimiter still splits at the encoded bracket, as in Node.
+    for delimiter in [
+        Delimiter::String("[".to_owned()),
+        Delimiter::Regex(Regex::new(r"\[").unwrap()),
+    ] {
+        let options = options.clone().with_delimiter(delimiter);
+        let decoded = decode("é=x%5D%5By=%5d😀%5bz=w", &options).unwrap();
+        assert_eq!(
+            decoded,
+            [
+                ("é".to_owned(), text("x%5D")),
+                ("y".to_owned(), text("%5d😀")),
+                ("z".to_owned(), text("w")),
+            ]
+            .into()
+        );
     }
 }

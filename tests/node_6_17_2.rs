@@ -1716,33 +1716,6 @@ fn latin1_escapes_do_not_reinterpret_literal_unicode() {
 }
 
 #[test]
-fn raw_decoder_receives_original_escapes_when_matching_normalized_delimiters() {
-    let options =
-        DecodeOptions::new().with_decoder(Some(DecodeDecoder::new(|s, _, _| s.to_owned())));
-    for delimiter in [
-        Delimiter::String(";".into()),
-        Delimiter::String("b".into()),
-        Delimiter::String("5".into()),
-        Delimiter::Regex(regex::Regex::new("[;b]").unwrap()),
-    ] {
-        let o = options.clone().with_delimiter(delimiter);
-        assert_decodes("a%5B0%5D=x", &o, json!({"a%5B0%5D":"x"}));
-        assert_decodes("a=%5Bhi%5D", &o, json!({"a":"%5Bhi%5D"}));
-    }
-    for delimiter in [
-        Delimiter::String("[".into()),
-        Delimiter::Regex(regex::Regex::new(r"\[").unwrap()),
-    ] {
-        let o = options.clone().with_delimiter(delimiter);
-        assert_decodes(
-            "é=x%5D%5By=%5d😀%5bz=w",
-            &o,
-            json!({"é":"x%5D","y":"%5d😀","z":"w"}),
-        );
-    }
-}
-
-#[test]
 fn only_accepted_parts_affect_split_shape_charset_and_callbacks() {
     let base = DecodeOptions::new()
         .with_parameter_limit(1)

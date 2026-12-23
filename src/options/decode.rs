@@ -279,6 +279,9 @@ impl DecodeOptions {
     /// and overflow maps. An entity above `0x10FFFF`, or a surrogate half
     /// without its partner, becomes U+FFFD, as in Node `qs` 6.17.2; a high and a
     /// low surrogate entity written next to each other make one code point.
+    ///
+    /// Hexadecimal entities (`&#x41;`) are decoded by the same rules. Node `qs`
+    /// leaves them as written.
     pub fn with_interpret_numeric_entities(mut self, interpret_numeric_entities: bool) -> Self {
         self.interpret_numeric_entities = interpret_numeric_entities;
         self
