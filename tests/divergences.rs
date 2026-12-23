@@ -2,9 +2,10 @@ use std::sync::{Arc, Mutex};
 
 use indexmap::IndexMap;
 use qs_rust::{
-    Charset, DecodeDecoder, DecodeKind, DecodeOptions, EncodeFilter, EncodeOptions, FilterResult,
-    FunctionFilter, ListFormat, Value, decode, encode,
+    Charset, DecodeDecoder, DecodeKind, DecodeOptions, Delimiter, EncodeFilter, EncodeOptions,
+    FilterResult, FunctionFilter, ListFormat, Value, decode, encode,
 };
+use regex::Regex;
 
 #[test]
 fn node_compatible_parameter_counting_still_counts_sentinels_and_empty_keys() {
@@ -304,4 +305,18 @@ fn rust_comma_whitelist_preserves_selector_order_without_sorting() {
     )
     .unwrap();
     assert_eq!(encoded, "a=z,x");
+}
+
+#[test]
+fn rust_regex_delimiter_drops_what_capture_groups_match() {
+    // Node's `split` keeps captured text as parts: `/(&)/` adds a key `&` and, being a third part,
+    // throws at a parameter limit of 2. `/&|(;)/` throws a `TypeError` on this input.
+    let expected = decode("a=1&b=2", &DecodeOptions::new()).unwrap();
+    for pattern in ["(&)", "([&;])", "&|(;)"] {
+        let options = DecodeOptions::new()
+            .with_delimiter(Delimiter::Regex(Regex::new(pattern).unwrap()))
+            .with_parameter_limit(2)
+            .with_throw_on_limit_exceeded(true);
+        assert_eq!(decode("a=1&b=2", &options).unwrap(), expected, "{pattern}");
+    }
 }
