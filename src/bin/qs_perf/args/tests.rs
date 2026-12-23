@@ -52,3 +52,9 @@ fn scaling_scenario_takes_sizes_and_a_workload() {
     assert_eq!(args.sizes, Some(vec![250, 1000]));
     assert_eq!(args.workload.as_deref(), Some("indexed"));
 }
+
+#[test]
+#[should_panic(expected = "unsupported workload: indexd")]
+fn an_unknown_workload_name_is_rejected() {
+    parse_args_from(["--scenario", "scaling", "--workload", "indexd"]);
+}

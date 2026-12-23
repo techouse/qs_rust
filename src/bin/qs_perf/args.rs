@@ -1,6 +1,7 @@
 use std::env;
 
 use super::cases::{DecodeCase, parse_decode_case};
+use super::scaling::WORKLOADS;
 
 const DEFAULT_WARMUPS: usize = 5;
 const DEFAULT_SAMPLES: usize = 7;
@@ -122,12 +123,13 @@ where
                 );
             }
             "--workload" => {
-                workload = Some(
-                    args.next()
-                        .expect("--workload requires a name")
-                        .as_ref()
-                        .to_owned(),
+                let value = args.next().expect("--workload requires a name");
+                let name = value.as_ref();
+                assert!(
+                    WORKLOADS.iter().any(|workload| workload.name == name),
+                    "unsupported workload: {name}"
                 );
+                workload = Some(name.to_owned());
             }
             _ => panic!("unsupported argument: {}", arg.as_ref()),
         }
