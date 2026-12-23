@@ -1623,3 +1623,18 @@ fn a_list_can_still_grow_to_usize_max_slots() {
         assert_eq!(items.len(), usize::MAX);
     }
 }
+
+#[test]
+fn every_append_to_a_list_of_usize_max_slots_is_checked() {
+    for options in [
+        // Keys make no lists, so a list with holes becomes an object.
+        DecodeOptions::new()
+            .with_list_limit(usize::MAX)
+            .with_parse_lists(false),
+        // The list is already past the limit, so it becomes an overflow object.
+        DecodeOptions::new().with_list_limit(1),
+    ] {
+        let error = merge(list_ending_at(usize::MAX - 1), scalar("y"), &options).unwrap_err();
+        assert_eq!(error.list_limit(), Some(options.list_limit()));
+    }
+}
