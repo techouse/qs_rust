@@ -1,5 +1,5 @@
 use super::{map_entries, merge};
-use crate::internal::node::Node;
+use crate::internal::node::{ListItems, Node};
 use crate::internal::overflow::MAX_SAFE_ARRAY_INDEX;
 use crate::options::DecodeOptions;
 use crate::value::Value;
@@ -1578,4 +1578,48 @@ fn d9_consecutive_scalar_first_shifts_preserve_provenance_across_occupied_keys()
             named: false,
         }
     );
+}
+
+/// A list `index + 1` slots long, so `usize::MAX - 1` makes one that cannot grow. The arithmetic
+/// is the same at every pointer width, so this covers 32-bit targets on any host.
+fn list_ending_at(index: usize) -> Node {
+    Node::Array(ListItems::single(index, scalar("x")))
+}
+
+fn assert_list_cannot_grow(target: Node, source: Node) {
+    let options = DecodeOptions::new().with_list_limit(usize::MAX);
+    let error = merge(target, source, &options).unwrap_err();
+    assert_eq!(error.list_limit(), Some(usize::MAX));
+}
+
+#[test]
+fn appending_to_a_list_of_usize_max_slots_is_a_limit_error() {
+    assert_list_cannot_grow(list_ending_at(usize::MAX - 1), scalar("y"));
+}
+
+#[test]
+fn prepending_to_a_list_of_usize_max_slots_is_a_limit_error() {
+    assert_list_cannot_grow(scalar("y"), list_ending_at(usize::MAX - 1));
+}
+
+#[test]
+fn merging_a_taken_index_of_a_list_of_usize_max_slots_is_a_limit_error() {
+    assert_list_cannot_grow(
+        list_ending_at(usize::MAX - 1),
+        list_ending_at(usize::MAX - 1),
+    );
+}
+
+#[test]
+fn a_list_can_still_grow_to_usize_max_slots() {
+    let options = DecodeOptions::new().with_list_limit(usize::MAX);
+    for (target, source) in [
+        (list_ending_at(usize::MAX - 2), scalar("y")),
+        (scalar("y"), list_ending_at(usize::MAX - 2)),
+    ] {
+        let Node::Array(items) = merge(target, source, &options).unwrap() else {
+            panic!("expected a list");
+        };
+        assert_eq!(items.len(), usize::MAX);
+    }
 }

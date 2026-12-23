@@ -996,3 +996,28 @@ fn sparse_combine_and_scalar_first_sparse_merges_match_node_v6_17_2() {
         ]))
     );
 }
+
+/// Index `4294967294` is the last slot of a list `usize::MAX` long on a 32-bit target, where a
+/// 64-bit target still has room.
+#[cfg(target_pointer_width = "32")]
+#[test]
+fn growing_a_list_past_usize_max_is_a_limit_error_on_32_bit() {
+    let options = DecodeOptions::new().with_list_limit(usize::MAX);
+    for query in ["a[4294967294]=x&a=y", "a=y&a[4294967294]=x"] {
+        let error = decode(query, &options).unwrap_err();
+        assert_eq!(error.list_limit(), Some(usize::MAX), "{query}");
+    }
+
+    for (query, expected) in [
+        ("a[4294967293]=x&a=y", ["x", "y"]),
+        ("a=y&a[4294967293]=x", ["y", "x"]),
+    ] {
+        let decoded = decode(query, &options).unwrap();
+        let expected = expected.map(|item| Value::String(item.to_owned()));
+        assert_eq!(
+            decoded.get("a"),
+            Some(&Value::Array(expected.to_vec())),
+            "{query}"
+        );
+    }
+}

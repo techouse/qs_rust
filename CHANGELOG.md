@@ -20,6 +20,7 @@ Aligns decode and encode with Node `qs` `6.17.2`. This is a major release becaus
 * [FIX] tell a comma list that holds one `null` (`a=` or, with `strict_null_handling`, `a`) from one that holds one empty string (always `a=`)
 * [FIX] apply the `Format::Rfc1738`/`Format::Whatwg` space rule to text that is not encoded (`encode = false`, or keys under `encode_values_only`): a `%20` in it is written as `+`, as in Node
 * [FIX] keep the dot of an empty key segment with `allow_dots` (`{"a": {"": 1}}` is `a.=1`, not `a=1`)
+* [FIX] on 32-bit targets with `list_limit` at or near `usize::MAX`, fail with `DecodeError::ListLimitExceeded` when a list would need more than `usize::MAX` slots, instead of panicking on arithmetic overflow (or wrapping the length where overflow checks are off)
 * [FIX] join nested `ListFormat::Comma` lists without recursing, traverse filtered values without recursive clones, bound nested comma depth and encode depth on entered whitelist levels, and resolve temporal callbacks once per element
 * [PERF] combine duplicate keys and `[]` pushes in linear time, keep far-apart/descending list indices sparse, and bound dense list growth across geometric sparse writes so decoding indexed, reversed, sparse and nested list keys (`a[0]=…&a[1]=…`, `a[i][j]`) scales linearly with input size even when `list_limit` is raised
 * [CHORE] pin the Node `qs` comparison fixture to `6.17.2` and expand structured-input, boundary, and decode-scaling regression coverage

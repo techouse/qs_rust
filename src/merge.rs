@@ -251,7 +251,8 @@ pub(crate) fn merge(
                         other => match source {
                             Node::Array(source_items) | Node::ConflictArray(source_items) => {
                                 let result = finalize_list_occupied(
-                                    ListItems::prepend(other, source_items),
+                                    ListItems::prepend(other, source_items)
+                                        .ok_or_else(|| list_too_long(options))?,
                                     false,
                                     options,
                                 )?;
@@ -442,7 +443,10 @@ pub(crate) fn merge(
                         frame.phase = MergePhase::ArrayAwait;
                         stack.push(MergeFrame::start(child_target, item, options));
                     } else {
-                        frame.array_items.push(item);
+                        frame
+                            .array_items
+                            .push(item)
+                            .ok_or_else(|| list_too_long(options))?;
                     }
                 } else {
                     frame.array_items.place(index, item);
@@ -486,7 +490,9 @@ fn merge_list_with_non_map(
         }
         other => {
             if !options.parse_lists && target_items.occupied() < target_items.len() {
-                target_items.push(other);
+                target_items
+                    .push(other)
+                    .ok_or_else(|| list_too_long(options))?;
                 let entries = numeric_object(target_items);
                 return Ok(ListNonMapOutcome::Finished(Node::Object(entries)));
             }
@@ -500,7 +506,9 @@ fn merge_list_with_non_map(
                         limit: options.list_limit,
                     });
                 }
-                target_items.push(other);
+                target_items
+                    .push(other)
+                    .ok_or_else(|| list_too_long(options))?;
                 let entries = numeric_object(target_items);
                 return Ok(ListNonMapOutcome::Finished(Node::OverflowObject {
                     entries,
@@ -510,7 +518,9 @@ fn merge_list_with_non_map(
                 }));
             }
 
-            target_items.push(other);
+            target_items
+                .push(other)
+                .ok_or_else(|| list_too_long(options))?;
             let result = if target_is_conflict {
                 Node::ConflictArray(target_items)
             } else {
@@ -518,6 +528,14 @@ fn merge_list_with_non_map(
             };
             Ok(ListNonMapOutcome::Finished(result))
         }
+    }
+}
+
+/// The error for a list that would need more than `usize::MAX` slots, which takes a `list_limit` at
+/// or near `usize::MAX`. As when overflow indices run out, `throw_on_limit_exceeded` does not apply.
+fn list_too_long(options: &DecodeOptions) -> DecodeError {
+    DecodeError::ListLimitExceeded {
+        limit: options.list_limit,
     }
 }
 

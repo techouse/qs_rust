@@ -37,7 +37,7 @@ fn a_list_written_far_past_its_end_becomes_sparse_and_keeps_its_elements() {
     assert_eq!(list.place(2, Node::Undefined), text("c"));
     assert_eq!(list.occupied(), 2);
     assert_eq!(list.place(2, text("c2")), Node::Undefined);
-    list.push(text("end"));
+    list.push(text("end")).unwrap();
     assert_eq!(list.len(), 502);
     assert_eq!(
         list.into_present(),
@@ -71,7 +71,7 @@ fn sparse_and_dense_lists_with_the_same_slots_are_equal() {
     assert_eq!(sparse.clone().into_vec(), slots);
     assert_ne!(sparse, ListItems::single(99, text("x")));
 
-    let prefixed = ListItems::prepend(text("first"), sparse);
+    let prefixed = ListItems::prepend(text("first"), sparse).unwrap();
     assert_eq!(prefixed.len(), 102);
     assert_eq!(
         prefixed.into_present(),

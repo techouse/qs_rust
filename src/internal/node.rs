@@ -128,16 +128,19 @@ impl ListItems {
         list
     }
 
-    /// `[first]` followed by the slots of `rest`, as `[first].concat(rest)`.
-    pub(crate) fn prepend(first: Node, rest: Self) -> Self {
+    /// `[first]` followed by the slots of `rest`, as `[first].concat(rest)`, or `None` when that
+    /// would be longer than `usize::MAX`.
+    pub(crate) fn prepend(first: Node, rest: Self) -> Option<Self> {
         match rest.slots {
             Slots::Dense { items, .. } => {
                 let mut merged = Vec::with_capacity(items.len().saturating_add(1));
                 merged.push(first);
                 merged.extend(items);
-                Self::new(merged)
+                Some(Self::new(merged))
             }
             Slots::Sparse { items, len } => {
+                let len = len.checked_add(1)?;
+                // Every index was below the old length, so none can overflow when shifted.
                 let mut shifted: BTreeMap<usize, Node> = items
                     .into_iter()
                     .map(|(index, item)| (index + 1, item))
@@ -145,12 +148,12 @@ impl ListItems {
                 if !first.is_undefined() {
                     shifted.insert(0, first);
                 }
-                Self {
+                Some(Self {
                     slots: Slots::Sparse {
                         items: shifted,
-                        len: len + 1,
+                        len,
                     },
-                }
+                })
             }
         }
     }
@@ -205,7 +208,9 @@ impl ListItems {
         }
     }
 
-    pub(crate) fn push(&mut self, item: Node) {
+    /// Appends `item`, or returns `None` and changes nothing when the list is `usize::MAX` long.
+    #[must_use]
+    pub(crate) fn push(&mut self, item: Node) -> Option<()> {
         match &mut self.slots {
             Slots::Dense { items, occupied } => {
                 if let Some(occupied) = occupied {
@@ -214,15 +219,19 @@ impl ListItems {
                 items.push(item);
             }
             Slots::Sparse { items, len } => {
+                let next = len.checked_add(1)?;
                 if !item.is_undefined() {
                     items.insert(*len, item);
                 }
-                *len += 1;
+                *len = next;
             }
         }
+        Some(())
     }
 
     /// Writes `item` at `index`, growing the list as needed, and returns what was there.
+    ///
+    /// `index` must be below `usize::MAX`, as one below `list_limit` or another list's length is.
     pub(crate) fn place(&mut self, index: usize, item: Node) -> Node {
         if let Slots::Dense { items, .. } = &mut self.slots
             // Bound the number of holes per write, even for geometrically growing gaps.
