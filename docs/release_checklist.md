@@ -12,6 +12,7 @@ Before cutting any `2.x` release:
   - `cargo test --locked --no-run --features "serde time"`
   - `cargo test --locked --no-run --features "chrono time"`
 - run `cargo test --all-features --locked`
+- run the timing-based scaling guard with `cargo test --release --locked --test scaling_guard -- --ignored`
 - run `cargo test --doc --all-features --locked`
 - run `cargo clippy --all-targets --all-features -- -D warnings`
 - run `RUSTDOCFLAGS="-D warnings --cfg docsrs" cargo doc --no-deps --all-features --locked`
