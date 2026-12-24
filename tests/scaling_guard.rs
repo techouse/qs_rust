@@ -235,7 +235,9 @@ fn decode_time_grows_about_linearly_with_the_parameter_count() {
         // The small query is decoded four times against the large one once, so that both timings
         // last about as long and a busy machine holds up one as readily as the other. The two
         // take turns and the best of each counts. A growth over the bound is measured again:
-        // quadratic code stays over it.
+        // code that is clearly quadratic stays over it. Linear work grows about fourfold. A busy
+        // machine can push one measurement past 8, but rarely three in a row. Mildly quadratic
+        // work can grow as little as elevenfold, and a bound of 10 would be too close to that.
         let [(small_count, small), (large_count, large)] = &queries;
         let times = large_count / small_count;
         let mut growths = Vec::new();
@@ -246,7 +248,7 @@ fn decode_time_grows_about_linearly_with_the_parameter_count() {
                 best[1] = best[1].min(measure(name, *large_count, large, options, 1).0);
             }
             let growth = times as f64 * best[1].as_secs_f64() / best[0].as_secs_f64();
-            if growth < 10.0 {
+            if growth < 8.0 {
                 return;
             }
             growths.push(format!(
