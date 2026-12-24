@@ -547,3 +547,24 @@ fn parameter_limit_applies_before_any_callback_or_later_sentinel() {
         Some(150)
     );
 }
+
+#[test]
+fn spellings_fold_whichever_way_the_bracket_key_is_written() {
+    // Folding is only set up when one quick look finds a `[` or a `%`, and then the whole pair.
+    for input in [
+        "a=1&a[]=2&a=3",
+        "x[y]=1&a=1&a[]=2&a=3",
+        "a=1&a%5B%5D=2&a=3",
+        "x=%20&a=1&a%5b%5d=2&a=3",
+        "x[y]=%20&a=1&a[%5D=2&a=3",
+        "x=%2B&a=1&a%5B]=2&a=3",
+    ] {
+        let decoded = decode(input, &DecodeOptions::new()).unwrap();
+        let expected = Value::Array(
+            ["1", "2", "3"]
+                .map(|text| Value::String(text.to_owned()))
+                .into(),
+        );
+        assert_eq!(decoded.get("a"), Some(&expected), "{input}");
+    }
+}

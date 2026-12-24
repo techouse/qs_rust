@@ -86,8 +86,9 @@ fn should_track_bracket_folding(input: &str, options: &DecodeOptions) -> bool {
     options.duplicates == Duplicates::Combine
         && options.parse_lists
         && (options.decoder().is_some()
-            || input.contains("[]")
-            || contains_encoded_bracket(input.as_bytes()))
+            // One byte is much quicker to look for than a pair, and most queries have neither.
+            || (input.as_bytes().contains(&b'[') && input.contains("[]"))
+            || (input.as_bytes().contains(&b'%') && contains_encoded_bracket(input.as_bytes())))
 }
 
 fn contains_encoded_bracket(bytes: &[u8]) -> bool {
