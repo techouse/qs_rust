@@ -955,3 +955,74 @@ fn describe_token(token: EncodeToken<'_>) -> String {
         EncodeToken::TextValue(text) => format!("text:{text}"),
     }
 }
+
+#[test]
+fn comma_items_are_written_the_same_whether_or_not_they_need_a_copy() {
+    let list = |key: &str| {
+        let items = [
+            Value::String("a b".to_owned()),
+            Value::String(String::new()),
+            Value::String("c,d&%20".to_owned()),
+            Value::String("ü()~*".to_owned()),
+            Value::Null,
+            Value::I64(-1),
+        ];
+        Value::Object([(key.to_owned(), Value::Array(items.into()))].into())
+    };
+    let comma = || EncodeOptions::new().with_list_format(ListFormat::Comma);
+    for (options, expected) in [
+        (comma(), "k%20=a%20b,,c%2Cd%26%2520,%C3%BC%28%29~%2A,,-1"),
+        (
+            comma().with_format(Format::Rfc1738),
+            "k+=a+b,,c%2Cd%26%2520,%C3%BC()~%2A,,-1",
+        ),
+        (
+            comma().with_format(Format::Whatwg),
+            "k+=a+b,,c%2Cd%26%2520,%C3%BC%28%29%7E*,,-1",
+        ),
+        (
+            comma().with_charset(Charset::Iso88591),
+            "k%20=a%20b,,c%2Cd%26%2520,%FC%28%29%7E*,,-1",
+        ),
+        (
+            comma().with_encode_values_only(true),
+            "k =a%20b,,c%2Cd%26%2520,%C3%BC%28%29~%2A,,-1",
+        ),
+        (comma().with_encode(false), "k =a b,,c,d&%20,ü()~*,,-1"),
+        (
+            comma().with_encode(false).with_format(Format::Rfc1738),
+            "k =a b,,c,d&+,ü()~*,,-1",
+        ),
+        (
+            comma().with_comma_compact_nulls(true),
+            "k%20=a%20b,,c%2Cd%26%2520,%C3%BC%28%29~%2A,-1",
+        ),
+    ] {
+        assert_eq!(
+            encode(&list("k "), &options).unwrap(),
+            expected,
+            "{options:?}"
+        );
+    }
+
+    // A custom encoder is still given every retained item, and what it returns is kept as before.
+    let custom = comma().with_encoder(Some(EncodeTokenEncoder::new(|token, _, _| match token {
+        EncodeToken::Key(key) => key.to_owned(),
+        EncodeToken::Value(value) => format!("<{value:?}>"),
+        EncodeToken::TextValue(text) => text.to_owned(),
+    })));
+    let strings = Value::Object(
+        [(
+            "k".to_owned(),
+            Value::Array(vec![
+                Value::String("x y".to_owned()),
+                Value::String(String::new()),
+            ]),
+        )]
+        .into(),
+    );
+    assert_eq!(
+        encode(&strings, &custom).unwrap(),
+        "k=%3CString%28%22x%20y%22%29%3E,%3CString%28%22%22%29%3E"
+    );
+}

@@ -67,6 +67,16 @@ pub(super) fn encode_string_or_raw(text: &str, options: &EncodeOptions) -> Strin
     }
 }
 
+/// [`encode_string_or_raw`] onto the end of a string that is being built. The usual case, UTF-8
+/// percent-encoding, writes there directly.
+pub(super) fn append_string_or_raw(text: &str, options: &EncodeOptions, output: &mut String) {
+    if options.encode && matches!(options.charset, Charset::Utf8) {
+        append_encoded_bytes(text.as_bytes(), options.format, output);
+    } else {
+        output.push_str(&encode_string_or_raw(text, options));
+    }
+}
+
 pub(super) fn encode_key_only_fragment(key: &str, options: &EncodeOptions) -> String {
     format_key_text(key, options)
 }
@@ -130,10 +140,15 @@ pub(super) fn percent_encode_latin1(text: &str, format: Format) -> String {
 
 pub(super) fn percent_encode_bytes(bytes: &[u8], format: Format) -> String {
     let mut output = String::with_capacity(bytes.len() * 3);
-    for &byte in bytes {
-        append_encoded_byte(byte, format, &mut output);
-    }
+    append_encoded_bytes(bytes, format, &mut output);
     output
+}
+
+fn append_encoded_bytes(bytes: &[u8], format: Format, output: &mut String) {
+    output.reserve(bytes.len());
+    for &byte in bytes {
+        append_encoded_byte(byte, format, output);
+    }
 }
 
 fn append_encoded_byte(byte: u8, format: Format, output: &mut String) {

@@ -1,5 +1,7 @@
 //! Comma-list encoding helpers.
 
+use std::borrow::Cow;
+
 use crate::error::EncodeError;
 use crate::key_path::KeyPathNode;
 use crate::options::{EncodeFilter, EncodeOptions};
@@ -8,7 +10,7 @@ use crate::value::Value;
 use super::comma_array_indices;
 use super::filter::{EncodeInput, apply_filter_result};
 use super::scalar::{
-    encode_string_or_raw, encoded_scalar_text, filter_prefix, finalize_empty_list_key,
+    append_string_or_raw, encoded_scalar_text, filter_prefix, finalize_empty_list_key,
     finalize_key_only_fragment, finalize_key_path,
 };
 
@@ -46,7 +48,13 @@ pub(super) fn encode_comma_array(
             check_nested_depth(nested, depth, limit)?;
         }
         // A serializer can change its answer. Resolve the item once, including nullness.
-        let text = encoded_scalar_text(value, options);
+        // Without a custom encoder a string is its own text, so it is not copied first.
+        let text = match value {
+            Value::String(string) if options.encoder.is_none() => {
+                Some(Cow::Borrowed(string.as_str()))
+            }
+            _ => encoded_scalar_text(value, options).map(Cow::Owned),
+        };
         if text.is_none() && options.comma_compact_nulls {
             dropped_null = true;
             return Ok(());
@@ -58,7 +66,7 @@ pub(super) fn encode_comma_array(
         null_like = text.is_none();
         empty_string = matches!(value, Value::String(s) if s.is_empty());
         if let Some(text) = text {
-            joined.push_str(&encode_string_or_raw(&text, options));
+            append_string_or_raw(&text, options, &mut joined);
         }
         Ok(())
     };
