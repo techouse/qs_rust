@@ -1,6 +1,6 @@
 # Release Checklist
 
-Before cutting any `2.x` release:
+Before cutting a release:
 
 - bootstrap the Node-backed comparison environment with `cd tests/comparison/js && pnpm install --frozen-lockfile`
 - run the feature-slice checks from CI:
