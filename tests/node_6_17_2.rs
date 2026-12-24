@@ -7,9 +7,10 @@
 //!
 //! - `bracket_spelling_order_0ca5fa89`, and the `a=x&a[]=y&a=z&a=w` case in `merging`, follow the
 //!   upstream commit `0ca5fa89`, made after the 6.17.2 release.
-//! - Rust options that Node does not have: `Format::Whatwg`, `max_depth` and `comma_compact_nulls`.
-//! - Rust differences that `docs/divergences.md` lists: a function filter on a comma list, a comma
-//!   string given to `decode_pairs`, and `__proto__` kept as ordinary data.
+//! - Rust options that Node does not have: `max_depth` and `comma_compact_nulls`.
+//! - Rust differences that `docs/divergences.md` lists: `Format::Whatwg` in ISO-8859-1, a function
+//!   filter on a comma list, a comma string given to `decode_pairs`, and `__proto__` kept as
+//!   ordinary data.
 
 use std::sync::{Arc, Mutex};
 
