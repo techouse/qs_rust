@@ -49,7 +49,16 @@ jobs:
             exit 1
           fi
 
-          echo "VERSION=${VERSION}" >> "${GITHUB_ENV}"
+          # A hyphen marks a pre-release only before the build metadata (3.0.0+build-1 is a release).
+          IS_PRERELEASE=false
+          if [[ "${VERSION%%+*}" == *-* ]]; then
+            IS_PRERELEASE=true
+          fi
+
+          {
+            echo "VERSION=${VERSION}"
+            echo "IS_PRERELEASE=${IS_PRERELEASE}"
+          } >> "${GITHUB_ENV}"
 
       - name: Check CHANGELOG.md
         id: check_changelog
@@ -96,6 +105,7 @@ jobs:
           name: ${{ env.VERSION }}
           tag_name: ${{ github.ref_name }}
           body_path: ${{ env.CHANGELOG_PATH }}
+          prerelease: ${{ env.IS_PRERELEASE == 'true' }}
           files: |
             target/package/${{ env.NAME }}-${{ env.VERSION }}.crate
 
