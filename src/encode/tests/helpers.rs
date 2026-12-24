@@ -5,7 +5,8 @@ use super::{
     WhitelistSelector, encode, encode_comma_array, encode_key_only_fragment, encoded_dot_escape,
     escape_dots_in_materialized_path, percent_encode_bytes, percent_encode_latin1,
 };
-use crate::options::ListFormat;
+use crate::decode;
+use crate::options::{DecodeOptions, ListFormat};
 
 #[test]
 fn comma_encode_values_only_keeps_literal_commas_between_encoded_elements() {
@@ -1025,4 +1026,27 @@ fn comma_items_are_written_the_same_whether_or_not_they_need_a_copy() {
         encode(&strings, &custom).unwrap(),
         "k=%3CString%28%22x%20y%22%29%3E,%3CString%28%22%22%29%3E"
     );
+}
+
+#[test]
+fn comma_items_read_back_as_the_strings_that_were_written() {
+    // Empty items, separators, a `+` and bytes that need escaping, next to each other.
+    let strings = ["", "a b", "c,d&e=f", "+%20", "ü()~*", ""];
+    let items = strings.map(|text| Value::String(text.to_owned()));
+    let value = Value::Object([("k".to_owned(), Value::Array(items.clone().into()))].into());
+    for format in [Format::Rfc3986, Format::Rfc1738, Format::Whatwg] {
+        for charset in [Charset::Utf8, Charset::Iso88591] {
+            let options = EncodeOptions::new()
+                .with_list_format(ListFormat::Comma)
+                .with_format(format)
+                .with_charset(charset);
+            let written = encode(&value, &options).unwrap();
+            let read = DecodeOptions::new().with_comma(true).with_charset(charset);
+            assert_eq!(
+                decode(&written, &read).unwrap().get("k"),
+                Some(&Value::Array(items.clone().into())),
+                "{written}"
+            );
+        }
+    }
 }
