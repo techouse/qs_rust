@@ -32,7 +32,7 @@ pub(in crate::decode) fn parse_query_string_values(
         }
         if !splits_through_encoded_brackets(input, options) {
             let limit = options.parameter_limit;
-            let prefix = if limit > input.len() {
+            let prefix = if limit > input.len() || has_fewer_delimiters(input, delimiter, limit) {
                 input
             } else if let Some((end, _)) = input.match_indices(delimiter.as_str()).nth(limit - 1) {
                 if options.throw_on_limit_exceeded {
@@ -46,6 +46,27 @@ pub(in crate::decode) fn parse_query_string_values(
         }
     }
     parse_bounded_parts(input, options)
+}
+
+/// Whether `delimiter` is one byte that occurs fewer than `limit` times. That is the usual case,
+/// and counting settles it far more cheaply than walking the matches. The count stops within one
+/// chunk of reaching the limit, however long the input is. A longer delimiter is left to the walk.
+fn has_fewer_delimiters(input: &str, delimiter: &str, limit: usize) -> bool {
+    let &[byte] = delimiter.as_bytes() else {
+        return false;
+    };
+    let mut count = 0;
+    // A chunk of 255 bytes holds at most 255 matches, so it can be counted in a `u8`, which the
+    // compiler turns into much faster code than a `usize` count.
+    input.as_bytes().chunks(usize::from(u8::MAX)).all(|chunk| {
+        count += usize::from(
+            chunk
+                .iter()
+                .map(|&found| u8::from(found == byte))
+                .sum::<u8>(),
+        );
+        count < limit
+    })
 }
 
 /// Node `qs` writes `%5B` and `%5D` as brackets before it splits the input, so a delimiter such

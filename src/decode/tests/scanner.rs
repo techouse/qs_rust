@@ -474,3 +474,76 @@ fn regex_custom_parser_and_multi_byte_sentinel_scan_cover_remaining_paths() {
         .into()
     );
 }
+
+#[test]
+fn parameter_limit_is_exact_however_the_delimiters_are_counted() {
+    // One-byte delimiters are counted in chunks of 255 bytes before anything walks them.
+    for delimiters in [1, 2, 254, 255, 256, 509, 510, 511, 1200] {
+        let parts = delimiters + 1;
+        let keyed = (0..parts)
+            .map(|index| format!("k{index}=v"))
+            .collect::<Vec<_>>()
+            .join("&");
+        let empty = "&".repeat(delimiters);
+        for limit in [3, delimiters, parts, parts + 1] {
+            for (input, filled) in [(&keyed, true), (&empty, false)] {
+                let soft = DecodeOptions::new().with_parameter_limit(limit);
+                let kept = if filled { parts.min(limit) } else { 0 };
+                assert_eq!(
+                    decode(input, &soft).unwrap().len(),
+                    kept,
+                    "{delimiters} {limit} {filled}"
+                );
+                let strict = decode(input, &soft.clone().with_throw_on_limit_exceeded(true));
+                assert_eq!(
+                    strict.err().and_then(|error| error.parameter_limit()),
+                    (parts > limit).then_some(limit),
+                    "{delimiters} {limit} {filled}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn parameter_limit_counts_the_matches_of_a_delimiter_that_overlaps_itself() {
+    // `&&&` holds one `&&`, not two, so this is three parts: `a=1`, `&b=2` and `c=3`.
+    let options = DecodeOptions::new()
+        .with_delimiter(Delimiter::String("&&".to_owned()))
+        .with_throw_on_limit_exceeded(true);
+    let decoded = decode("a=1&&&b=2&&c=3", &options.clone().with_parameter_limit(3)).unwrap();
+    assert_eq!(
+        decoded.keys().collect::<Vec<_>>(),
+        ["a", "&b", "c"],
+        "{decoded:?}"
+    );
+    let error = decode("a=1&&&b=2&&c=3", &options.with_parameter_limit(2)).unwrap_err();
+    assert_eq!(error.parameter_limit(), Some(2));
+}
+
+#[test]
+fn parameter_limit_applies_before_any_callback_or_later_sentinel() {
+    // The later parts and the sentinel sit several chunks past the limit.
+    let filler = (0..200)
+        .map(|index| format!("k{index}=v"))
+        .collect::<Vec<_>>()
+        .join("&");
+    let input = format!("a=%E4&{filler}&utf8=%26%2310003%3B");
+    let options = DecodeOptions::new()
+        .with_parameter_limit(150)
+        .with_charset_sentinel(true);
+    let decoded = decode(&input, &options).unwrap();
+    // The ISO-8859-1 sentinel is past the limit, so `%E4` stays a malformed UTF-8 escape.
+    assert_eq!(decoded.get("a"), Some(&Value::String("%E4".to_owned())));
+    assert_eq!(decoded.len(), 150);
+
+    let strict = options
+        .with_throw_on_limit_exceeded(true)
+        .with_decoder(Some(DecodeDecoder::new(|_, _, _| {
+            panic!("the limit is checked before any part is decoded")
+        })));
+    assert_eq!(
+        decode(&input, &strict).unwrap_err().parameter_limit(),
+        Some(150)
+    );
+}
