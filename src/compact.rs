@@ -4,7 +4,7 @@ use std::collections::{HashSet, VecDeque};
 
 use indexmap::IndexMap;
 
-use crate::internal::node::Node;
+use crate::internal::node::{ListItems, Node};
 use crate::internal::overflow::parse_generated_index;
 use crate::value::{Object, Value};
 
@@ -23,6 +23,7 @@ enum CompactObjectKind {
     Overflow {
         max_index: u64,
         generated_indices: Option<HashSet<u64>>,
+        named: bool,
     },
     Conflict {
         max_index: u64,
@@ -48,11 +49,13 @@ pub(crate) fn compact(node: Node, allow_sparse_lists: bool) -> Node {
                         entries,
                         max_index,
                         generated_indices,
+                        named,
                     } => {
                         frame.source_entries = entries.into_iter().collect();
                         frame.object_kind = CompactObjectKind::Overflow {
                             max_index,
                             generated_indices,
+                            named,
                         };
                         frame.phase = CompactPhase::ObjectIter;
                     }
@@ -62,12 +65,12 @@ pub(crate) fn compact(node: Node, allow_sparse_lists: bool) -> Node {
                         frame.phase = CompactPhase::ObjectIter;
                     }
                     Node::Array(items) => {
-                        frame.array_source = items.into_vec();
+                        frame.array_source = compact_source(items, frame.allow_sparse_lists);
                         frame.is_conflict_array = false;
                         frame.phase = CompactPhase::ArrayIter;
                     }
                     Node::ConflictArray(items) => {
-                        frame.array_source = items.into_vec();
+                        frame.array_source = compact_source(items, frame.allow_sparse_lists);
                         frame.is_conflict_array = true;
                         frame.phase = CompactPhase::ArrayIter;
                     }
@@ -89,10 +92,12 @@ pub(crate) fn compact(node: Node, allow_sparse_lists: bool) -> Node {
                             CompactObjectKind::Overflow {
                                 max_index,
                                 generated_indices,
+                                named,
                             } => Node::OverflowObject {
                                 entries,
                                 max_index,
                                 generated_indices,
+                                named,
                             },
                             CompactObjectKind::Conflict { max_index } => {
                                 Node::ConflictObject { entries, max_index }
@@ -108,6 +113,7 @@ pub(crate) fn compact(node: Node, allow_sparse_lists: bool) -> Node {
                     if let CompactObjectKind::Overflow {
                         max_index,
                         generated_indices,
+                        ..
                     } = &mut frame.object_kind
                         && let Some(idx) =
                             parse_generated_index(&key, *max_index, generated_indices.as_ref())
@@ -160,6 +166,19 @@ pub(crate) fn compact(node: Node, allow_sparse_lists: bool) -> Node {
     }
 
     last_result.expect("compact root result missing")
+}
+
+/// The slots compaction has to visit: the holes only matter when they are kept.
+fn compact_source(items: ListItems, allow_sparse_lists: bool) -> Vec<Node> {
+    if allow_sparse_lists {
+        items.into_vec()
+    } else {
+        items
+            .into_present()
+            .into_iter()
+            .map(|(_, item)| item)
+            .collect()
+    }
 }
 
 /// Converts an internal node tree into the public ordered object shape used by

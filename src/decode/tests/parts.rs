@@ -2,6 +2,7 @@ use super::{
     Charset, DecodeOptions, DefaultAccumulator, Duplicates, ScannedPart, Value, finalize_flat,
     scan_default_parts_by_byte_delimiter, scan_string_parts,
 };
+use crate::decode::fold::ScanTracker;
 
 #[test]
 fn string_part_scanners_skip_empty_segments_for_byte_and_multi_byte_delimiters() {
@@ -29,8 +30,7 @@ fn default_byte_scanner_routes_plain_and_featureful_parts() {
         .with_interpret_numeric_entities(true)
         .with_duplicates(Duplicates::Last);
     let mut values = DefaultAccumulator::direct();
-    let mut token_count = 0usize;
-    let mut has_any_structured_syntax = false;
+    let mut tracker = ScanTracker::new(false);
 
     scan_default_parts_by_byte_delimiter(
         "plain=1|latin=&#65;|encoded%20key=value",
@@ -38,8 +38,7 @@ fn default_byte_scanner_routes_plain_and_featureful_parts() {
         Charset::Iso88591,
         &options,
         &mut values,
-        &mut token_count,
-        &mut has_any_structured_syntax,
+        &mut tracker,
     )
     .unwrap();
 

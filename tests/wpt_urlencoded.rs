@@ -179,23 +179,26 @@ fn decode_fixtures() -> Vec<DecodeFixture> {
         },
         DecodeFixture {
             source_file: "wpt/url/urlencoded-parser.any.js",
-            title: "malformed percent nibble stays literal before valid escape",
+            // WPT keeps decoding the valid escapes around a malformed one. Node `qs` (and so
+            // `qs_rust`) follows `decodeURIComponent`: one malformed escape leaves the whole
+            // value undecoded.
+            title: "malformed percent nibble leaves the value undecoded, as in Node qs",
             query: "b=%2sf%2a",
-            expected_pairs: vec![("b", "%2sf*")],
+            expected_pairs: vec![("b", "%2sf%2a")],
             options: DecodeOptions::new(),
         },
         DecodeFixture {
             source_file: "wpt/url/urlencoded-parser.any.js",
-            title: "partial percent prefix stays literal around valid escapes",
+            title: "partial percent prefix leaves the value undecoded, as in Node qs",
             query: "b=%2%2af%2a",
-            expected_pairs: vec![("b", "%2*f*")],
+            expected_pairs: vec![("b", "%2%2af%2a")],
             options: DecodeOptions::new(),
         },
         DecodeFixture {
             source_file: "wpt/url/urlencoded-parser.any.js",
-            title: "double percent prefix round-trips literally",
+            title: "double percent prefix leaves the value undecoded, as in Node qs",
             query: "b=%%2a",
-            expected_pairs: vec![("b", "%*")],
+            expected_pairs: vec![("b", "%%2a")],
             options: DecodeOptions::new(),
         },
     ]

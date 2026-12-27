@@ -43,10 +43,6 @@ impl KeyPathNode {
     }
 
     pub(crate) fn append_dot_component(&self, component: &str) -> Self {
-        if component.is_empty() {
-            return self.clone();
-        }
-
         let mut segment = String::with_capacity(component.len() + 1);
         segment.push('.');
         segment.push_str(component);

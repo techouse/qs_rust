@@ -156,6 +156,8 @@ Use these options with `decode(query, &DecodeOptions::new()...)`:
   list syntax as object keys.
 - Empty list tokens such as `foo[]`: `with_allow_empty_lists(true)`.
 - Sparse list indices: use `with_allow_sparse_lists(true)` to preserve gaps.
+  Every hole is then written out, so memory follows the highest index below
+  `list_limit`; keep that limit small for untrusted input.
 - List representation threshold: default `list_limit` is `20`; numeric indices
   at or above the threshold become object keys (canonical numeric indices are
   bounded to `0..=9_007_199_254_740_991`). Soft overflow preserves every value

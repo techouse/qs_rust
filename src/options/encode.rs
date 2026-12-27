@@ -344,7 +344,8 @@ impl EncodeOptions {
         self.max_depth
     }
 
-    /// Sets the maximum traversal depth.
+    /// Sets the maximum traversal depth. Root fields start at depth zero.
+    /// A comma list stays at its field's depth and each nested list adds one level.
     pub fn with_max_depth(mut self, max_depth: Option<usize>) -> Self {
         self.max_depth = max_depth;
         self

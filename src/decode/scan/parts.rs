@@ -7,6 +7,7 @@ use super::super::accumulate::{
     process_plain_part_default, process_scanned_part_default_accumulator,
 };
 use super::super::flat::DefaultAccumulator;
+use super::super::fold::ScanTracker;
 use super::metadata::ScannedPart;
 
 pub(in crate::decode) fn scan_string_parts<F>(
@@ -72,8 +73,7 @@ pub(in crate::decode) fn scan_default_parts_by_byte_delimiter(
     effective_charset: Charset,
     options: &DecodeOptions,
     values: &mut DefaultAccumulator,
-    token_count: &mut usize,
-    has_any_structured_syntax: &mut bool,
+    tracker: &mut ScanTracker,
 ) -> Result<(), DecodeError> {
     let bytes = input.as_bytes();
     let mut start = 0usize;
@@ -86,15 +86,14 @@ pub(in crate::decode) fn scan_default_parts_by_byte_delimiter(
             if index > start {
                 let part = &input[start..index];
                 if plain_candidate {
-                    process_plain_part_default(part, split_pos, options, values, token_count)?;
+                    process_plain_part_default(part, split_pos, options, values, tracker)?;
                 } else {
                     process_scanned_part_default_accumulator(
                         ScannedPart::new(part),
                         effective_charset,
                         options,
                         values,
-                        token_count,
-                        has_any_structured_syntax,
+                        tracker,
                     )?;
                 }
             }
@@ -132,15 +131,14 @@ pub(in crate::decode) fn scan_default_parts_by_byte_delimiter(
     if start < input.len() {
         let part = &input[start..];
         if plain_candidate {
-            process_plain_part_default(part, split_pos, options, values, token_count)?;
+            process_plain_part_default(part, split_pos, options, values, tracker)?;
         } else {
             process_scanned_part_default_accumulator(
                 ScannedPart::new(part),
                 effective_charset,
                 options,
                 values,
-                token_count,
-                has_any_structured_syntax,
+                tracker,
             )?;
         }
     }

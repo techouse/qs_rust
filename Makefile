@@ -9,7 +9,7 @@ PACKAGE_LIST ?= /tmp/qs_rust-package-list.txt
 
 .PHONY: help build build-release clean fmt fmt-check clippy test test-all test-doc test-props \
 	coverage coverage-html feature-matrix quality node-bootstrap parity msrv package-list \
-	package-check docs docs-pages publish-dry-run ci release-check perf-compare perf-capture \
+	package-check docs docs-pages publish-dry-run ci release-check scaling-guard perf-compare perf-capture \
 	perf-cross-port fuzz-soak
 
 help: ## Show available targets
@@ -68,6 +68,9 @@ quality: ## Run formatting, clippy, and doc-test checks
 node-bootstrap: ## Install the Node fixture dependencies for parity tests
 	$(NPM) --prefix tests/comparison/js ci
 
+scaling-guard: ## Run the timing-based scaling guard from CI
+	$(CARGO) test --release --locked --test scaling_guard -- --ignored
+
 parity: ## Run the Node-backed parity tests (requires `make node-bootstrap`)
 	$(CARGO) test --locked --test comparison --test parity_decode --test parity_encode
 
@@ -104,6 +107,7 @@ ci: ## Run the main local CI checks except MSRV
 	$(MAKE) test-all
 	$(MAKE) feature-matrix
 	$(MAKE) quality
+	$(MAKE) scaling-guard
 	$(MAKE) package-check
 
 release-check: ## Run release-oriented local checks, including parity and publish dry-run

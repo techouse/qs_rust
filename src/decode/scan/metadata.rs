@@ -2,10 +2,19 @@
 
 use crate::options::Charset;
 
-fn scan_part_metadata(text: &str) -> PartMetadata {
+/// Scans one raw part and decides where its key ends.
+///
+/// Node `qs` ends the key at the first `=`, except that a bracket group opened before that `=`
+/// may contain it (`a[>=]=23`): then the key ends at the first `]=` (or `%5D=`) instead. Node
+/// also keeps a literal `]=` after the first `=` as the end of the key (`a=b]=c` is `a=b]` and
+/// `c`), but not an encoded `%5D=` (`q=%5B1%5D=2` is `q` and `[1]=2`). `literal_bracket_equals`
+/// overrides the literal check when the caller split a normalized copy of the input.
+fn scan_part_metadata(text: &str, literal_bracket_equals: Option<bool>) -> PartMetadata {
     let bytes = text.as_bytes();
     let mut plain_split = None;
     let mut structured_split = None;
+    let mut open_bracket_before_equals = false;
+    let mut has_literal_bracket_equals = false;
     let mut key_has_escape_or_plus = false;
     let mut key_has_percent = false;
     let mut key_has_open_bracket = false;
@@ -14,7 +23,6 @@ fn scan_part_metadata(text: &str) -> PartMetadata {
     let mut value_has_numeric_entity_candidate = false;
     let mut value_comma_count = 0usize;
     let mut scanning_value = false;
-    let mut needs_repartition = false;
     let mut index = 0usize;
 
     while index < bytes.len() {
@@ -37,7 +45,10 @@ fn scan_part_metadata(text: &str) -> PartMetadata {
                     key_has_escape_or_plus = true;
                     key_has_percent = true;
                 }
-                b'[' => key_has_open_bracket = true,
+                b'[' => {
+                    key_has_open_bracket = true;
+                    open_bracket_before_equals = true;
+                }
                 b'.' => key_has_dot = true,
                 b'=' => {
                     plain_split = Some(index);
@@ -45,28 +56,44 @@ fn scan_part_metadata(text: &str) -> PartMetadata {
                 }
                 _ => {}
             }
+            if byte == b'%'
+                && index + 3 <= bytes.len()
+                && ascii_case_insensitive_eq_bytes(&bytes[index..index + 3], b"%5B")
+            {
+                open_bracket_before_equals = true;
+            }
         }
 
-        if structured_split.is_none() {
-            if byte == b']' && index + 1 < bytes.len() && bytes[index + 1] == b'=' {
+        if byte == b']' && index + 1 < bytes.len() && bytes[index + 1] == b'=' {
+            has_literal_bracket_equals = true;
+            if structured_split.is_none() {
                 structured_split = Some(index + 1);
-                needs_repartition |= plain_split != structured_split;
-            } else if index + 4 <= bytes.len()
-                && ascii_case_insensitive_eq_bytes(&bytes[index..index + 3], b"%5D")
-                && bytes[index + 3] == b'='
-            {
-                structured_split = Some(index + 3);
-                needs_repartition |= plain_split != structured_split;
             }
+        } else if structured_split.is_none()
+            && byte == b'%'
+            && index + 4 <= bytes.len()
+            && ascii_case_insensitive_eq_bytes(&bytes[index..index + 3], b"%5D")
+            && bytes[index + 3] == b'='
+        {
+            structured_split = Some(index + 3);
         }
 
         index += 1;
     }
 
-    let split_pos = structured_split.or(plain_split);
+    let has_literal_bracket_equals = literal_bracket_equals.unwrap_or(has_literal_bracket_equals);
+    let split_pos = match (plain_split, structured_split) {
+        (Some(plain), Some(structured))
+            if structured > plain && (open_bracket_before_equals || has_literal_bracket_equals) =>
+        {
+            Some(structured)
+        }
+        (plain, _) => plain,
+    };
+    let needs_repartition = split_pos != plain_split;
     let key_end = split_pos.unwrap_or(bytes.len());
-    let has_bracket_suffix_assignment =
-        split_pos.is_some() && key_ends_with_empty_brackets(&bytes[..key_end]);
+    // `[]` belongs to the key, so it is looked for at the split point, with or without a value
+    let has_bracket_suffix_assignment = key_ends_with_empty_brackets(&bytes[..key_end]);
     if split_pos.is_none() {
         value_has_escape_or_plus = false;
         value_has_numeric_entity_candidate = false;
@@ -244,7 +271,17 @@ pub(in crate::decode) struct ScannedPart<'a> {
 
 impl<'a> ScannedPart<'a> {
     pub(in crate::decode) fn new(text: &'a str) -> Self {
-        let metadata = scan_part_metadata(text);
+        let metadata = scan_part_metadata(text, None);
+        Self::from_metadata(text, metadata)
+    }
+
+    /// Like [`Self::new`], for a part split from a bracket-normalized copy of the input:
+    /// `literal_bracket_equals` says whether the same part of the raw input holds a literal `]=`.
+    pub(in crate::decode) fn with_literal_bracket_equals(
+        text: &'a str,
+        literal_bracket_equals: bool,
+    ) -> Self {
+        let metadata = scan_part_metadata(text, Some(literal_bracket_equals));
         Self::from_metadata(text, metadata)
     }
 

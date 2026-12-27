@@ -10,22 +10,26 @@ pub(super) fn encode_scalar_leaf(
     key: &str,
     options: &EncodeOptions,
 ) -> Option<String> {
-    if scalar_is_null_like(node, options) {
+    let temporal = match node {
+        Value::Temporal(value) => plain_temporal_text(value, options),
+        _ => None,
+    };
+    if matches!(node, Value::Null | Value::Temporal(_)) && temporal.is_none() {
         if options.skip_nulls {
             return None;
         }
         if options.strict_null_handling {
             return Some(finalize_key_only_fragment(key, options));
         }
-        let key = finalize_key_path(key, options);
-        return Some(format!("{key}="));
+        return Some(format!("{}=", finalize_key_path(key, options)));
     }
 
     let key = finalize_key_path(key, options);
-    let value = encode_string_or_raw(
-        &encoded_scalar_text(node, options).expect("non-null scalar leaf should resolve"),
-        options,
-    );
+    let text = match temporal {
+        Some(text) => encoded_text_token(&text, options),
+        None => value_token_text(node, options),
+    };
+    let value = encode_string_or_raw(&text, options);
     Some(format!("{key}={value}"))
 }
 
@@ -54,23 +58,22 @@ pub(super) fn filter_prefix(key: &str, options: &EncodeOptions) -> String {
     format_key_text(key, options)
 }
 
-pub(super) fn joined_text_value(text: &str, options: &EncodeOptions) -> String {
-    if let Some(encoder) = options.encoder.as_ref() {
-        return encoder.encode(
-            EncodeToken::TextValue(text),
-            options.charset,
-            options.format,
-        );
-    }
-
-    text.to_owned()
-}
-
 pub(super) fn encode_string_or_raw(text: &str, options: &EncodeOptions) -> String {
     if options.encode {
         encode_with_charset(text, options.charset, options.format)
     } else {
-        text.to_owned()
+        // text that is not encoded is taken as already encoded, so `%20` is a space to the format
+        apply_format(text.to_owned(), options.format)
+    }
+}
+
+/// [`encode_string_or_raw`] onto the end of a string that is being built. The usual case, UTF-8
+/// percent-encoding, writes there directly.
+pub(super) fn append_string_or_raw(text: &str, options: &EncodeOptions, output: &mut String) {
+    if options.encode && matches!(options.charset, Charset::Utf8) {
+        append_encoded_bytes(text.as_bytes(), options.format, output);
+    } else {
+        output.push_str(&encode_string_or_raw(text, options));
     }
 }
 
@@ -95,7 +98,7 @@ pub(super) fn format_key_text(text: &str, options: &EncodeOptions) -> String {
     if options.encode && !options.encode_values_only {
         encode_with_charset(text, options.charset, options.format)
     } else {
-        text.to_owned()
+        apply_format(text.to_owned(), options.format)
     }
 }
 
@@ -106,15 +109,30 @@ pub(super) fn encode_with_charset(text: &str, charset: Charset, format: Format) 
     }
 }
 
+/// Encodes the way Node `qs` does for `iso-8859-1`: JavaScript's `escape`, with `+` written as
+/// `%2B` and every code point outside Latin-1 written as one numeric entity. `escape` is
+/// used for the RFC formats. WHATWG retains the crate’s Latin-1 form encoding (D7).
 pub(super) fn percent_encode_latin1(text: &str, format: Format) -> String {
-    let mut output = String::new();
+    let mut output = String::with_capacity(text.len());
     for ch in text.chars() {
         let code = ch as u32;
-        if let Ok(byte) = u8::try_from(code) {
-            append_encoded_byte(byte, format, &mut output);
-        } else {
+        let Ok(byte) = u8::try_from(code) else {
             let numeric = format!("&#{code};");
             output.push_str(&percent_encode_bytes(numeric.as_bytes(), Format::Rfc3986));
+            continue;
+        };
+        if matches!(format, Format::Whatwg) {
+            append_encoded_byte(byte, format, &mut output);
+        } else if byte.is_ascii_alphanumeric()
+            || matches!(byte, b'@' | b'*' | b'_' | b'-' | b'.' | b'/')
+        {
+            output.push(byte as char);
+        } else if byte == b' ' && !matches!(format, Format::Rfc3986) {
+            output.push('+');
+        } else {
+            output.push('%');
+            output.push(HEX[(byte >> 4) as usize] as char);
+            output.push(HEX[(byte & 0x0F) as usize] as char);
         }
     }
     output
@@ -122,10 +140,15 @@ pub(super) fn percent_encode_latin1(text: &str, format: Format) -> String {
 
 pub(super) fn percent_encode_bytes(bytes: &[u8], format: Format) -> String {
     let mut output = String::with_capacity(bytes.len() * 3);
-    for &byte in bytes {
-        append_encoded_byte(byte, format, &mut output);
-    }
+    append_encoded_bytes(bytes, format, &mut output);
     output
+}
+
+fn append_encoded_bytes(bytes: &[u8], format: Format, output: &mut String) {
+    output.reserve(bytes.len());
+    for &byte in bytes {
+        append_encoded_byte(byte, format, output);
+    }
 }
 
 fn append_encoded_byte(byte: u8, format: Format, output: &mut String) {
@@ -158,22 +181,33 @@ fn decode_bytes(bytes: &[u8], charset: Charset) -> String {
 
 pub(super) fn plain_string_for_comma(value: &Value, options: &EncodeOptions) -> String {
     match value {
-        Value::Array(values) => values
-            .iter()
-            .map(|value| plain_string_for_comma(value, options))
-            .collect::<Vec<_>>()
-            .join(","),
+        Value::Array(values) => join_nested_list(values, options),
         Value::Object(_) => "[object Object]".to_owned(),
         _ => plain_scalar_text(value, options).unwrap_or_default(),
     }
 }
 
-pub(super) fn scalar_is_null_like(value: &Value, options: &EncodeOptions) -> bool {
-    match value {
-        Value::Null => true,
-        Value::Temporal(temporal) => plain_temporal_text(temporal, options).is_none(),
-        _ => false,
+/// Joins a list with `,` the way JavaScript stringifies nested arrays, without recursing, so a
+/// deeply nested list cannot exhaust the stack.
+fn join_nested_list(values: &[Value], options: &EncodeOptions) -> String {
+    let mut output = String::new();
+    let mut stack = vec![values.iter().enumerate()];
+
+    while let Some(items) = stack.last_mut() {
+        let Some((index, value)) = items.next() else {
+            stack.pop();
+            continue;
+        };
+        if index > 0 {
+            output.push(',');
+        }
+        match value {
+            Value::Array(nested) => stack.push(nested.iter().enumerate()),
+            _ => output.push_str(&plain_string_for_comma(value, options)),
+        }
     }
+
+    output
 }
 
 pub(super) fn encoded_scalar_text(value: &Value, options: &EncodeOptions) -> Option<String> {
@@ -183,13 +217,6 @@ pub(super) fn encoded_scalar_text(value: &Value, options: &EncodeOptions) -> Opt
             let text = plain_temporal_text(temporal, options)?;
             Some(encoded_text_token(&text, options))
         }
-        Value::Array(values) => values
-            .iter()
-            .map(|value| plain_string_for_comma(value, options))
-            .collect::<Vec<_>>()
-            .join(",")
-            .into(),
-        Value::Object(_) => Some("[object Object]".to_owned()),
         _ => Some(value_token_text(value, options)),
     }
 }
@@ -222,13 +249,7 @@ pub(super) fn plain_scalar_text(value: &Value, options: &EncodeOptions) -> Optio
         Value::String(text) => Some(text.clone()),
         Value::Temporal(temporal) => plain_temporal_text(temporal, options),
         Value::Bytes(bytes) => Some(decode_bytes(bytes, options.charset)),
-        Value::Array(values) => Some(
-            values
-                .iter()
-                .map(|value| plain_string_for_comma(value, options))
-                .collect::<Vec<_>>()
-                .join(","),
-        ),
+        Value::Array(values) => Some(join_nested_list(values, options)),
         Value::Object(_) => Some("[object Object]".to_owned()),
     }
 }

@@ -47,9 +47,11 @@ fn decode_scalar_utf8(value: &str) -> String {
                     index += 3;
                     continue;
                 }
-                output.push(bytes[index]);
-                index += 1;
+                // Like `decodeURIComponent`, a `%` that does not start a full escape makes
+                // the whole value undecoded (only `+` still becomes a space).
+                return replace_plus_with_space(value);
             }
+            b'%' => return replace_plus_with_space(value),
             byte => {
                 output.push(byte);
                 index += 1;
@@ -70,44 +72,66 @@ fn decode_scalar_utf8(value: &str) -> String {
 fn decode_scalar_latin1(value: &str) -> String {
     let bytes = value.as_bytes();
     let mut output = String::with_capacity(bytes.len());
-    let mut changed = false;
-    let mut index = 0usize;
-
+    let mut start = 0;
+    let mut index = 0;
     while index < bytes.len() {
-        match bytes[index] {
-            b'+' => {
-                output.push(' ');
-                changed = true;
-                index += 1;
-            }
+        let (width, ch) = match bytes[index] {
+            b'+' => (1, ' '),
             b'%' if index + 2 < bytes.len() => {
-                let hi = hex_value(bytes[index + 1]);
-                let lo = hex_value(bytes[index + 2]);
-                if let (Some(hi), Some(lo)) = (hi, lo) {
-                    output.push(char::from((hi << 4) | lo));
-                    changed = true;
-                    index += 3;
+                let (Some(hi), Some(lo)) =
+                    (hex_value(bytes[index + 1]), hex_value(bytes[index + 2]))
+                else {
+                    index += 1;
                     continue;
-                }
-                output.push('%');
-                index += 1;
+                };
+                (3, char::from((hi << 4) | lo))
             }
-            byte => {
-                output.push(char::from(byte));
+            _ => {
                 index += 1;
+                continue;
             }
-        }
+        };
+        // Only the escaped octet is Latin-1. Literal runs are already valid UTF-8.
+        output.push_str(&value[start..index]);
+        output.push(ch);
+        index += width;
+        start = index;
     }
-
-    if changed { output } else { value.to_owned() }
+    output.push_str(&value[start..]);
+    output
 }
 
+/// The text Node `qs` keeps when `decodeURIComponent` rejects a component.
+///
+/// `qs` turns `%5B` and `%5D` into brackets before it splits the query, and `+` into a space
+/// when it decodes, so those two edits survive a failed decode.
 fn replace_plus_with_space(value: &str) -> String {
-    if value.contains('+') {
-        value.replace('+', " ")
-    } else {
-        value.to_owned()
+    let bytes = value.as_bytes();
+    let mut output = String::with_capacity(value.len());
+    let mut start = 0usize;
+    let mut index = 0usize;
+    while index < bytes.len() {
+        let replacement = match bytes[index] {
+            b'+' => Some((1, ' ')),
+            b'%' if index + 2 < bytes.len() && bytes[index + 1] == b'5' => match bytes[index + 2] {
+                b'B' | b'b' => Some((3, '[')),
+                b'D' | b'd' => Some((3, ']')),
+                _ => None,
+            },
+            _ => None,
+        };
+        match replacement {
+            Some((width, character)) => {
+                output.push_str(&value[start..index]);
+                output.push(character);
+                index += width;
+                start = index;
+            }
+            None => index += 1,
+        }
     }
+    output.push_str(&value[start..]);
+    output
 }
 
 pub(super) fn decode_component(
@@ -138,51 +162,82 @@ pub(super) fn interpret_numeric_entities_in_node(node: Node) -> Node {
     }
 }
 
+/// The code point written for a numeric entity that is not a character.
+const REPLACEMENT: char = '\u{FFFD}';
+
+/// Reads `&#<digits>;` (or `&#x<hex digits>;`) at `index` and returns its value and the index
+/// after the `;`. The value saturates just above `char::MAX`, so a very long digit run is
+/// read in linear time without overflow and still compares as out of range.
+fn parse_numeric_entity(bytes: &[u8], index: usize) -> Option<(u32, usize)> {
+    if bytes.get(index) != Some(&b'&') || bytes.get(index + 1) != Some(&b'#') {
+        return None;
+    }
+    let mut scan = index + 2;
+    let radix = if matches!(bytes.get(scan), Some(b'x' | b'X')) {
+        scan += 1;
+        16
+    } else {
+        10
+    };
+    let first_digit = scan;
+    let mut value = 0u32;
+    while let Some(digit) = bytes
+        .get(scan)
+        .and_then(|byte| char::from(*byte).to_digit(radix))
+    {
+        value = value
+            .saturating_mul(radix)
+            .saturating_add(digit)
+            .min(u32::from(char::MAX) + 1);
+        scan += 1;
+    }
+    (scan > first_digit && bytes.get(scan) == Some(&b';')).then_some((value, scan + 1))
+}
+
+/// Decodes `&#N;` entities the way Node `qs` does for `interpretNumericEntities`:
+///
+/// - a value above U+10FFFF, or a surrogate half with no partner, is U+FFFD;
+/// - a high surrogate entity directly followed by a low surrogate entity is one code point
+///   (older ISO-8859-1 output wrote an astral character as two entities);
+/// - hexadecimal `&#xN;` is read as well, with the same rules.
 pub(super) fn interpret_numeric_entities(input: &str) -> String {
     if !input.contains("&#") {
         return input.to_owned();
     }
 
-    let chars: Vec<char> = input.chars().collect();
+    let bytes = input.as_bytes();
     let mut output = String::with_capacity(input.len());
+    let mut copied = 0usize;
     let mut index = 0usize;
 
-    while index < chars.len() {
-        if chars[index] == '&' && index + 2 < chars.len() && chars[index + 1] == '#' {
-            let mut scan = index + 2;
-            let mut hex = false;
-            if scan < chars.len() && (chars[scan] == 'x' || chars[scan] == 'X') {
-                hex = true;
-                scan += 1;
-            }
-            let start_digits = scan;
-            while scan < chars.len()
-                && if hex {
-                    chars[scan].is_ascii_hexdigit()
-                } else {
-                    chars[scan].is_ascii_digit()
-                }
-            {
-                scan += 1;
-            }
-            if scan < chars.len() && chars[scan] == ';' && scan > start_digits {
-                let digits: String = chars[start_digits..scan].iter().collect();
-                let value = if hex {
-                    u32::from_str_radix(&digits, 16).ok()
-                } else {
-                    digits.parse::<u32>().ok()
-                };
-                if let Some(codepoint) = value.and_then(char::from_u32) {
-                    output.push(codepoint);
-                    index = scan + 1;
-                    continue;
-                }
-            }
-        }
+    while index < bytes.len() {
+        let Some((value, mut end)) = parse_numeric_entity(bytes, index) else {
+            index += 1;
+            continue;
+        };
 
-        output.push(chars[index]);
-        index += 1;
+        let decoded = if (0xD800..=0xDFFF).contains(&value) {
+            let low = (value <= 0xDBFF)
+                .then(|| parse_numeric_entity(bytes, end))
+                .flatten()
+                .filter(|(next, _)| (0xDC00..=0xDFFF).contains(next));
+            match low {
+                Some((next, next_end)) => {
+                    end = next_end;
+                    char::from_u32(0x1_0000 + ((value - 0xD800) << 10) + (next - 0xDC00))
+                }
+                None => None,
+            }
+        } else {
+            char::from_u32(value)
+        };
+
+        output.push_str(&input[copied..index]);
+        output.push(decoded.unwrap_or(REPLACEMENT));
+        index = end;
+        copied = end;
     }
 
+    output.push_str(&input[copied..]);
     output
 }

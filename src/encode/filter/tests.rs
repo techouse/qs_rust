@@ -128,7 +128,7 @@ fn filter_helpers_cover_root_replacements_and_omitted_inputs() {
     )));
     let replaced_root = filter_root_value(&original, &replacement_options);
     assert!(matches!(
-        replaced_root,
+        &replaced_root,
         EncodeInput::Owned(Value::Object(entries))
             if matches!(entries.get("answer"), Some(Value::String(text)) if text == "42")
     ));

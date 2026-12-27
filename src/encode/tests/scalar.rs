@@ -1,6 +1,6 @@
 use super::{
     Charset, EncodeOptions, TemporalSerializer, TemporalValue, Value, encoded_scalar_text,
-    plain_scalar_text, plain_string_for_comma, scalar_is_null_like,
+    plain_scalar_text, plain_string_for_comma,
 };
 
 #[test]
@@ -55,8 +55,5 @@ fn scalar_text_helpers_cover_nested_arrays_objects_bytes_and_temporals() {
     let temporal = TemporalValue::datetime(2024, 1, 2, 3, 4, 5, 0, None).unwrap();
     let temporal_options =
         EncodeOptions::new().with_temporal_serializer(Some(TemporalSerializer::new(|_| None)));
-    assert!(scalar_is_null_like(
-        &Value::Temporal(temporal),
-        &temporal_options,
-    ));
+    assert!(encoded_scalar_text(&Value::Temporal(temporal), &temporal_options,).is_none());
 }

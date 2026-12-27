@@ -5,7 +5,7 @@ use crate::key_path::KeyPathNode;
 use crate::options::{EncodeFilter, EncodeOptions, FilterResult, ListFormat};
 use crate::value::Value;
 
-use super::comma::encode_comma_array_controlled;
+use super::comma::encode_comma_array;
 use super::fast_path::try_encode_linear_map_chain;
 use super::iterative::{ChildKey, EncodePhase};
 use super::scalar::{encode_scalar_leaf, filter_prefix, finalize_empty_list_key};
@@ -29,6 +29,50 @@ impl<'a> EncodeInput<'a> {
             Self::Omitted => None,
         }
     }
+
+    fn child(&mut self, key: &ChildKey, skip_nulls: bool) -> Option<Self> {
+        // Only function filters create owned replacements. Their traversal visits each
+        // key once, so a child can move out. Whitelists can repeat keys and always borrow.
+        let child = match (self, key) {
+            (Self::Borrowed(Value::Object(map)), ChildKey::Key(key)) => {
+                map.get(key).map(Self::Borrowed)
+            }
+            (Self::Borrowed(Value::Array(items)), ChildKey::Index(index)) => {
+                items.get(*index).map(Self::Borrowed)
+            }
+            (Self::Owned(Value::Object(map)), ChildKey::Key(key)) => {
+                map.swap_remove(key).map(Self::Owned)
+            }
+            (Self::Owned(Value::Array(items)), ChildKey::Index(index)) => items
+                .get_mut(*index)
+                .map(|v| Self::Owned(std::mem::replace(v, Value::Null))),
+            _ => None,
+        };
+        match child {
+            Some(child) if skip_nulls && matches!(child.as_value(), Some(Value::Null)) => None,
+            Some(child) => Some(child),
+            None => Some(Self::Omitted),
+        }
+    }
+}
+
+impl Drop for EncodeInput<'_> {
+    fn drop(&mut self) {
+        // Omission, replacement or a depth error may leave an arbitrarily deep owned
+        // subtree unvisited. Rust's derived container drop would recurse through it.
+        if let Self::Owned(root) = self
+            && !root.is_scalar()
+        {
+            let mut pending = vec![std::mem::replace(root, Value::Null)];
+            while let Some(value) = pending.pop() {
+                match value {
+                    Value::Array(items) => pending.extend(items),
+                    Value::Object(map) => pending.extend(map.into_values()),
+                    _ => {}
+                }
+            }
+        }
+    }
 }
 
 pub(super) fn encode_node_filtered<'a>(
@@ -49,15 +93,15 @@ pub(super) fn encode_node_filtered<'a>(
     while let Some(mut frame) = stack.pop() {
         match frame.phase {
             EncodePhase::Start => {
-                if frame.input.as_value().is_none() {
-                    last_result = Some(Vec::new());
-                    continue;
-                }
-
                 if let Some(max_depth) = options.max_depth
                     && frame.depth > max_depth
                 {
                     return Err(EncodeError::DepthExceeded { depth: max_depth });
+                }
+
+                if frame.input.as_value().is_none() {
+                    last_result = Some(Vec::new());
+                    continue;
                 }
 
                 if has_function_filter(options) {
@@ -86,7 +130,7 @@ pub(super) fn encode_node_filtered<'a>(
                         );
                     }
                     Value::Array(items) if matches!(options.list_format, ListFormat::Comma) => {
-                        let parts = encode_comma_array_controlled(items, &frame.path, options);
+                        let parts = encode_comma_array(items, &frame.path, options, frame.depth)?;
                         last_result = Some(parts);
                     }
                     Value::Array(items) => {
@@ -134,43 +178,22 @@ pub(super) fn encode_node_filtered<'a>(
                     continue;
                 }
 
-                let key = frame.keys[frame.index].clone();
+                let key = &frame.keys[frame.index];
                 frame.index += 1;
-
-                let next = {
-                    let current = frame.input.as_value();
-
-                    match (current, &key) {
-                        (Some(Value::Object(object)), ChildKey::Key(key_text)) => {
-                            let component = raw_key_component(key_text, options);
-                            let path = if options.allow_dots {
-                                frame.path.append_dot_component(&component)
-                            } else {
-                                frame.path.append_bracketed_component(&component)
-                            };
-                            let input = match object.get(key_text).cloned() {
-                                Some(Value::Null) if options.skip_nulls => EncodeInput::Omitted,
-                                Some(child) => EncodeInput::Owned(child),
-                                None => EncodeInput::Omitted,
-                            };
-                            Some((input, path))
-                        }
-                        (Some(Value::Array(items)), ChildKey::Index(index)) => {
-                            let path = array_child_path(&frame.path, *index, options);
-                            let input = match items.get(*index).cloned() {
-                                Some(Value::Null) if options.skip_nulls => EncodeInput::Omitted,
-                                Some(child) => EncodeInput::Owned(child),
-                                None => EncodeInput::Omitted,
-                            };
-                            Some((input, path))
-                        }
-                        _ => None,
-                    }
-                };
-
-                let Some((input, child_path)) = next else {
+                let Some(input) = frame.input.child(key, options.skip_nulls) else {
                     stack.push(frame);
                     continue;
+                };
+                let child_path = match key {
+                    ChildKey::Key(key) => {
+                        let component = raw_key_component(key, options);
+                        if options.allow_dots {
+                            frame.path.append_dot_component(&component)
+                        } else {
+                            frame.path.append_bracketed_component(&component)
+                        }
+                    }
+                    ChildKey::Index(index) => array_child_path(&frame.path, *index, options),
                 };
 
                 frame.phase = EncodePhase::AwaitChild;

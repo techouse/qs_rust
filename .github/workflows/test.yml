@@ -127,6 +127,22 @@ jobs:
       - name: Chrono + time compile check
         run: cargo test --locked --no-run --features "chrono time"
 
+  scaling:
+    name: Scaling guard
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      # The allocation guard runs with the ordinary tests. This adds the timing one, which only
+      # means something in an optimised build.
+      - name: Decode time growth
+        run: cargo test --release --locked --test scaling_guard -- --ignored
+
   quality:
     name: Quality
     runs-on: ubuntu-latest
@@ -222,6 +238,7 @@ jobs:
     needs:
       - stable
       - feature-matrix
+      - scaling
       - quality
       - parity
       - msrv
@@ -230,6 +247,7 @@ jobs:
     env:
       STABLE_RESULT: ${{ needs.stable.result }}
       FEATURE_MATRIX_RESULT: ${{ needs.feature-matrix.result }}
+      SCALING_RESULT: ${{ needs.scaling.result }}
       QUALITY_RESULT: ${{ needs.quality.result }}
       PARITY_RESULT: ${{ needs.parity.result }}
       MSRV_RESULT: ${{ needs.msrv.result }}
@@ -243,6 +261,7 @@ jobs:
           results=(
             "stable:${STABLE_RESULT}"
             "feature-matrix:${FEATURE_MATRIX_RESULT}"
+            "scaling:${SCALING_RESULT}"
             "quality:${QUALITY_RESULT}"
             "parity:${PARITY_RESULT}"
             "msrv:${MSRV_RESULT}"

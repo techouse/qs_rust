@@ -122,6 +122,12 @@ impl DecodeOptions {
     }
 
     /// Enables or disables sparse list preservation.
+    ///
+    /// With sparse lists kept, every hole is written out as [`crate::Value::Null`],
+    /// so memory follows the highest index of each list below
+    /// [`Self::list_limit`], not the number of values. With a very large limit,
+    /// one key can ask for more memory than there is, and decoding then panics
+    /// or aborts instead of returning a [`DecodeError`].
     pub fn with_allow_sparse_lists(mut self, allow_sparse_lists: bool) -> Self {
         self.allow_sparse_lists = allow_sparse_lists;
         self
@@ -270,8 +276,12 @@ impl DecodeOptions {
     /// Applies in [`Charset::Iso88591`] mode (including when selected via
     /// [`Self::charset_sentinel`]), decoding BMP and astral code points
     /// (`0x0000..=0x10FFFF`) per element while preserving comma-split arrays
-    /// and overflow maps. Out-of-range (`> 0x10FFFF`) and surrogate entities
-    /// remain literal.
+    /// and overflow maps. An entity above `0x10FFFF`, or a surrogate half
+    /// without its partner, becomes U+FFFD, as in Node `qs` 6.17.2; a high and a
+    /// low surrogate entity written next to each other make one code point.
+    ///
+    /// Hexadecimal entities (`&#x41;`) are decoded by the same rules. Node `qs`
+    /// leaves them as written.
     pub fn with_interpret_numeric_entities(mut self, interpret_numeric_entities: bool) -> Self {
         self.interpret_numeric_entities = interpret_numeric_entities;
         self

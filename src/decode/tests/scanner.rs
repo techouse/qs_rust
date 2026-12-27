@@ -145,6 +145,50 @@ fn parse_query_string_values_skip_adjacent_empty_segments_for_string_and_regex_d
 }
 
 #[test]
+fn zero_width_regex_boundaries_keep_raw_decoder_slices_aligned_and_stop_at_the_limit() {
+    // The decoder sees raw slices even though the delimiter is matched on bracket-normalized
+    // text. A zero-width match at either end must not shift those offsets.
+    let raw = DecodeOptions::new()
+        .with_delimiter(Delimiter::Regex(Regex::new("^|&|$").unwrap()))
+        .with_parameter_limit(2)
+        .with_throw_on_limit_exceeded(true)
+        .with_decoder(Some(DecodeDecoder::new(|input, _charset, _kind| {
+            input.to_owned()
+        })));
+    let parsed = parse_query_string_values("a%5Bb%5D=1&c=%5Dd", &raw).unwrap();
+    assert_eq!(
+        super::finalize_flat(parsed.values, &raw).unwrap(),
+        [
+            ("a%5Bb%5D".to_owned(), Value::String("1".to_owned())),
+            ("c".to_owned(), Value::String("%5Dd".to_owned())),
+        ]
+        .into()
+    );
+
+    // The split is lazy: a long tail past the limit is never split into parts.
+    let input = format!("abc{}", "d".repeat(1 << 20));
+    let empty = Delimiter::Regex(Regex::new("(?:)").unwrap());
+    let soft = DecodeOptions::new()
+        .with_delimiter(empty.clone())
+        .with_parameter_limit(3);
+    let parsed = parse_query_string_values(&input, &soft).unwrap();
+    assert_eq!(
+        super::finalize_flat(parsed.values, &soft).unwrap(),
+        [
+            ("a".to_owned(), Value::String(String::new())),
+            ("b".to_owned(), Value::String(String::new())),
+            ("c".to_owned(), Value::String(String::new())),
+        ]
+        .into()
+    );
+    let strict = soft.with_throw_on_limit_exceeded(true);
+    assert!(matches!(
+        parse_query_string_values(&input, &strict),
+        Err(crate::DecodeError::ParameterLimitExceeded { limit: 3 })
+    ));
+}
+
+#[test]
 fn charset_detection_and_regex_custom_paths_cover_remaining_scanner_edges() {
     let custom_regex = DecodeOptions::new()
         .with_delimiter(Delimiter::Regex(Regex::new("[&;]").unwrap()))
@@ -297,14 +341,17 @@ fn empty_bracket_assignment_anchors_strictly_at_key_value_split() {
         );
     }
 
-    // Bare `a[]` without `=` and `[]=` inside values MUST NOT match.
-    for part in [
-        "a[]",
-        "a%5B%5D",
-        "a[b]=2[]=3",
-        "a[b]=1,2[]=3",
-        "a[b]=%5B%5D=x",
-    ] {
+    // A key that ends in `[]` is an empty-bracket key whether or not it has a value, so a bare
+    // `a[]` combines duplicates like `a[]=` does (Node `qs` 6.17.2).
+    for part in ["a[]", "a%5B%5D", "[]", "a%5b%5D"] {
+        assert!(
+            ScannedPart::new(part).has_bracket_suffix_assignment,
+            "expected bracket suffix assignment for {part:?}"
+        );
+    }
+
+    // `[]=` inside values MUST NOT match.
+    for part in ["a[b]=2[]=3", "a[b]=1,2[]=3", "a[b]=%5B%5D=x"] {
         assert!(
             !ScannedPart::new(part).has_bracket_suffix_assignment,
             "did not expect bracket suffix assignment for {part:?}"
@@ -426,4 +473,98 @@ fn regex_custom_parser_and_multi_byte_sentinel_scan_cover_remaining_paths() {
         ]
         .into()
     );
+}
+
+#[test]
+fn parameter_limit_is_exact_however_the_delimiters_are_counted() {
+    // One-byte delimiters are counted in chunks of 255 bytes before anything walks them.
+    for delimiters in [1, 2, 254, 255, 256, 509, 510, 511, 1200] {
+        let parts = delimiters + 1;
+        let keyed = (0..parts)
+            .map(|index| format!("k{index}=v"))
+            .collect::<Vec<_>>()
+            .join("&");
+        let empty = "&".repeat(delimiters);
+        for limit in [3, delimiters, parts, parts + 1] {
+            for (input, filled) in [(&keyed, true), (&empty, false)] {
+                let soft = DecodeOptions::new().with_parameter_limit(limit);
+                let kept = if filled { parts.min(limit) } else { 0 };
+                assert_eq!(
+                    decode(input, &soft).unwrap().len(),
+                    kept,
+                    "{delimiters} {limit} {filled}"
+                );
+                let strict = decode(input, &soft.clone().with_throw_on_limit_exceeded(true));
+                assert_eq!(
+                    strict.err().and_then(|error| error.parameter_limit()),
+                    (parts > limit).then_some(limit),
+                    "{delimiters} {limit} {filled}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn parameter_limit_counts_the_matches_of_a_delimiter_that_overlaps_itself() {
+    // `&&&` holds one `&&`, not two, so this is three parts: `a=1`, `&b=2` and `c=3`.
+    let options = DecodeOptions::new()
+        .with_delimiter(Delimiter::String("&&".to_owned()))
+        .with_throw_on_limit_exceeded(true);
+    let decoded = decode("a=1&&&b=2&&c=3", &options.clone().with_parameter_limit(3)).unwrap();
+    assert_eq!(
+        decoded.keys().collect::<Vec<_>>(),
+        ["a", "&b", "c"],
+        "{decoded:?}"
+    );
+    let error = decode("a=1&&&b=2&&c=3", &options.with_parameter_limit(2)).unwrap_err();
+    assert_eq!(error.parameter_limit(), Some(2));
+}
+
+#[test]
+fn parameter_limit_applies_before_any_callback_or_later_sentinel() {
+    // The later parts and the sentinel sit several chunks past the limit.
+    let filler = (0..200)
+        .map(|index| format!("k{index}=v"))
+        .collect::<Vec<_>>()
+        .join("&");
+    let input = format!("a=%E4&{filler}&utf8=%26%2310003%3B");
+    let options = DecodeOptions::new()
+        .with_parameter_limit(150)
+        .with_charset_sentinel(true);
+    let decoded = decode(&input, &options).unwrap();
+    // The ISO-8859-1 sentinel is past the limit, so `%E4` stays a malformed UTF-8 escape.
+    assert_eq!(decoded.get("a"), Some(&Value::String("%E4".to_owned())));
+    assert_eq!(decoded.len(), 150);
+
+    let strict = options
+        .with_throw_on_limit_exceeded(true)
+        .with_decoder(Some(DecodeDecoder::new(|_, _, _| {
+            panic!("the limit is checked before any part is decoded")
+        })));
+    assert_eq!(
+        decode(&input, &strict).unwrap_err().parameter_limit(),
+        Some(150)
+    );
+}
+
+#[test]
+fn spellings_fold_whichever_way_the_bracket_key_is_written() {
+    // Folding is only set up when one quick look finds a `[` or a `%`, and then the whole pair.
+    for input in [
+        "a=1&a[]=2&a=3",
+        "x[y]=1&a=1&a[]=2&a=3",
+        "a=1&a%5B%5D=2&a=3",
+        "x=%20&a=1&a%5b%5d=2&a=3",
+        "x[y]=%20&a=1&a[%5D=2&a=3",
+        "x=%2B&a=1&a%5B]=2&a=3",
+    ] {
+        let decoded = decode(input, &DecodeOptions::new()).unwrap();
+        let expected = Value::Array(
+            ["1", "2", "3"]
+                .map(|text| Value::String(text.to_owned()))
+                .into(),
+        );
+        assert_eq!(decoded.get("a"), Some(&expected), "{input}");
+    }
 }

@@ -7,6 +7,7 @@ use crate::options::{Charset, DecodeKind, DecodeOptions};
 use crate::value::Value;
 
 use super::super::flat::{DefaultStorageMode, ParsedFlatValue, node_from_value};
+use super::super::fold::BracketSpellingLog;
 use super::super::scalar::{
     decode_component, decode_scalar_with_known_flags, interpret_numeric_entities,
     interpret_numeric_entities_in_node,
@@ -202,6 +203,7 @@ pub(super) fn build_default_value(
     options: &DecodeOptions,
     current_list_length: u64,
     mode: DefaultStorageMode,
+    fold_log: Option<(&str, &mut BracketSpellingLog)>,
 ) -> Result<ParsedFlatValue, DecodeError> {
     let mut value = build_direct_value(
         raw_value,
@@ -209,6 +211,7 @@ pub(super) fn build_default_value(
         effective_charset,
         options,
         current_list_length,
+        fold_log,
     )?
     .into_parsed_flat_value();
 
@@ -233,6 +236,7 @@ pub(super) fn build_direct_value(
     effective_charset: Charset,
     options: &DecodeOptions,
     current_list_length: u64,
+    fold_log: Option<(&str, &mut BracketSpellingLog)>,
 ) -> Result<DirectBuiltValue, DecodeError> {
     let mut value = match raw_value {
         None => {
@@ -270,6 +274,10 @@ pub(super) fn build_direct_value(
         };
     }
 
+    if let Some((key, log)) = fold_log {
+        log.record(key.to_owned(), value.clone().into_parsed_flat_value());
+    }
+
     value = match value {
         DirectBuiltValue::Concrete(Value::Array(items)) => {
             if list_limit_overflow(items.len() as u64, options)? {
@@ -300,6 +308,7 @@ pub(super) fn build_custom_value(
     effective_charset: Charset,
     options: &DecodeOptions,
     current_list_length: u64,
+    fold_log: Option<(&str, &mut BracketSpellingLog)>,
 ) -> Result<ParsedFlatValue, DecodeError> {
     let mut value = match raw_value {
         None => {
@@ -327,6 +336,10 @@ pub(super) fn build_custom_value(
 
     if part.has_bracket_suffix_assignment && matches!(value, Node::Array(_)) {
         value = Node::array(vec![value]);
+    }
+
+    if let Some((key, log)) = fold_log {
+        log.record(key.to_owned(), ParsedFlatValue::parsed(value.clone(), true));
     }
 
     if let Node::Array(items) = value {

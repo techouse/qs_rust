@@ -2,9 +2,10 @@ use std::sync::{Arc, Mutex};
 
 use indexmap::IndexMap;
 use qs_rust::{
-    Charset, DecodeDecoder, DecodeKind, DecodeOptions, EncodeFilter, EncodeOptions, FilterResult,
-    FunctionFilter, ListFormat, Value, decode, encode,
+    Charset, DecodeDecoder, DecodeKind, DecodeOptions, Delimiter, EncodeFilter, EncodeOptions,
+    FilterResult, FunctionFilter, ListFormat, Value, decode, decode_pairs, encode,
 };
+use regex::Regex;
 
 #[test]
 fn node_compatible_parameter_counting_still_counts_sentinels_and_empty_keys() {
@@ -183,19 +184,49 @@ fn wpt_url_default_encode_mode_stays_in_rfc3986_space_mode() {
 }
 
 #[test]
-fn d4_out_of_range_numeric_entities_stay_literal_in_iso88591_mode() {
+fn numeric_entities_past_the_code_point_range_are_replacement_characters_in_iso88591_mode() {
+    // Decision A (Node `qs` 6.17.2) supersedes D4's "stay literal", and keeps D4's bounded digit
+    // parsing: a 4,300-digit entity is read in linear time and ends as U+FFFD.
     let options = DecodeOptions::new()
         .with_charset(Charset::Iso88591)
         .with_interpret_numeric_entities(true);
     let huge_digits = format!("1{}", "0".repeat(4300));
-    let huge = format!("&#{huge_digits};");
-    let query = format!("a=%26%231114112%3B&b=%26%23{huge_digits}%3B");
+    let query = format!("a=%26%231114112%3B&b=%26%23{huge_digits}%3B&c=%26%2355357%3B");
     let decoded = decode(&query, &options).unwrap();
     assert_eq!(
         decoded.get("a"),
-        Some(&Value::String("&#1114112;".to_owned()))
+        Some(&Value::String("\u{FFFD}".to_owned()))
     );
-    assert_eq!(decoded.get("b"), Some(&Value::String(huge)));
+    assert_eq!(
+        decoded.get("b"),
+        Some(&Value::String("\u{FFFD}".to_owned()))
+    );
+    assert_eq!(
+        decoded.get("c"),
+        Some(&Value::String("\u{FFFD}".to_owned()))
+    );
+}
+
+#[test]
+fn hexadecimal_numeric_entities_are_decoded_in_iso88591_mode() {
+    // Node `qs` 6.17.2 reads decimal entities only and leaves every one of these as written.
+    let options = DecodeOptions::new()
+        .with_charset(Charset::Iso88591)
+        .with_interpret_numeric_entities(true);
+    for (query, expected) in [
+        ("a=%26%23x41%3B", "A"),
+        ("a=%26%23X41%3B", "A"),
+        ("a=%26%23xD83D%3B%26%23xDE00%3B", "\u{1F600}"),
+        ("a=%26%23xD800%3B", "\u{FFFD}"),
+        ("a=%26%23x110000%3B", "\u{FFFD}"),
+    ] {
+        let decoded = decode(query, &options).unwrap();
+        assert_eq!(
+            decoded.get("a"),
+            Some(&Value::String(expected.to_owned())),
+            "{query}"
+        );
+    }
 }
 
 #[test]
@@ -243,26 +274,35 @@ fn d9_indices_at_or_above_two_to_the_53_stay_plain_string_keys() {
 }
 
 #[test]
-fn scalar_first_sparse_merge_preserves_holes_for_v6_17_1_parity() {
-    // Matches Node qs v6.17.1: `[s].concat([<empty>, x])` has length 3, so list_limit=2
-    // throws when strict and overflows to {"0": "s", "2": "x"} when non-strict.
+fn scalar_first_sparse_merge_counts_elements_not_holes_for_v6_17_2_parity() {
+    // Matches Node qs v6.17.2: `[s].concat([<empty>, x])` holds two elements, which fit a
+    // list_limit of 2 whether or not the limit is strict, and the hole is compacted away.
+    for strict in [false, true] {
+        let decoded = decode(
+            "a=s&a[1]=x",
+            &DecodeOptions::new()
+                .with_list_limit(2)
+                .with_throw_on_limit_exceeded(strict),
+        )
+        .unwrap();
+        assert_eq!(
+            decoded.get("a"),
+            Some(&Value::Array(vec![
+                Value::String("s".to_owned()),
+                Value::String("x".to_owned()),
+            ]))
+        );
+    }
+
+    // Three elements past a list_limit of 2 overflow, or throw when strict.
     let strict_err = decode(
-        "a=s&a[1]=x",
+        "a=s&a[1]=x&a[2]=y",
         &DecodeOptions::new()
             .with_list_limit(2)
             .with_throw_on_limit_exceeded(true),
     )
     .unwrap_err();
     assert!(strict_err.is_list_limit_exceeded());
-
-    let soft = decode("a=s&a[1]=x", &DecodeOptions::new().with_list_limit(2)).unwrap();
-    assert_eq!(
-        soft.get("a"),
-        Some(&Value::Object(IndexMap::from([
-            ("0".to_owned(), Value::String("s".to_owned())),
-            ("2".to_owned(), Value::String("x".to_owned())),
-        ])))
-    );
 }
 
 #[test]
@@ -286,5 +326,86 @@ fn rust_comma_whitelist_preserves_selector_order_without_sorting() {
             .with_sort(qs_rust::SortMode::LexicographicAsc),
     )
     .unwrap();
-    assert_eq!(encoded, "a=z%2Cx");
+    assert_eq!(encoded, "a=z,x");
+}
+
+#[test]
+fn rust_regex_delimiter_drops_what_capture_groups_match() {
+    // Node's `split` keeps captured text as parts: `/(&)/` adds a key `&` and, being a third part,
+    // throws at a parameter limit of 2. `/&|(;)/` throws a `TypeError` on this input.
+    let expected = decode("a=1&b=2", &DecodeOptions::new()).unwrap();
+    for pattern in ["(&)", "([&;])", "&|(;)"] {
+        let options = DecodeOptions::new()
+            .with_delimiter(Delimiter::Regex(Regex::new(pattern).unwrap()))
+            .with_parameter_limit(2)
+            .with_throw_on_limit_exceeded(true);
+        assert_eq!(decode("a=1&b=2", &options).unwrap(), expected, "{pattern}");
+    }
+}
+
+#[test]
+fn a_custom_decoder_receives_percent_encoded_brackets_as_written() {
+    // Node replaces `%5B` and `%5D` before it calls the decoder, so with a decoder that returns its
+    // input `a%5B0%5D=x` is `{a: ['x']}` there and `a=%5Bhi%5D` is `{a: '[hi]'}`.
+    let options =
+        DecodeOptions::new().with_decoder(Some(DecodeDecoder::new(|input, _, _| input.to_owned())));
+    let text = |value: &str| Value::String(value.to_owned());
+    for delimiter in [
+        Delimiter::String("&".to_owned()),
+        Delimiter::String(";".to_owned()),
+        Delimiter::String("b".to_owned()),
+        Delimiter::String("5".to_owned()),
+        Delimiter::Regex(Regex::new("[;b]").unwrap()),
+    ] {
+        let options = options.clone().with_delimiter(delimiter);
+        let key = decode("a%5B0%5D=x", &options).unwrap();
+        assert_eq!(key.get("a%5B0%5D"), Some(&text("x")), "{key:?}");
+        let value = decode("a=%5Bhi%5D", &options).unwrap();
+        assert_eq!(value.get("a"), Some(&text("%5Bhi%5D")), "{value:?}");
+    }
+    // A `[` delimiter still splits at the encoded bracket, as in Node.
+    for delimiter in [
+        Delimiter::String("[".to_owned()),
+        Delimiter::Regex(Regex::new(r"\[").unwrap()),
+    ] {
+        let options = options.clone().with_delimiter(delimiter);
+        let decoded = decode("é=x%5D%5By=%5d😀%5bz=w", &options).unwrap();
+        assert_eq!(
+            decoded,
+            [
+                ("é".to_owned(), text("x%5D")),
+                ("y".to_owned(), text("%5d😀")),
+                ("z".to_owned(), text("w")),
+            ]
+            .into()
+        );
+    }
+}
+
+#[test]
+fn a_map_from_an_earlier_decode_is_an_ordinary_map_under_a_strict_limit() {
+    // `x[21]=old` is past `list_limit`, so `x` is a map. Node remembers that on the object and,
+    // handed back by a custom decoder as the later value (`a=s&a=S`), spreads it without a limit
+    // check: `{a: {0: 's', 22: 'old'}}` with `arrayLimit: 1`. A Rust `Value` carries no mark.
+    let earlier = decode("x[21]=old", &DecodeOptions::new()).unwrap();
+    let pairs = || {
+        [
+            ("a".to_owned(), Value::String("s".to_owned())),
+            ("a".to_owned(), earlier["x"].clone()),
+        ]
+    };
+    let strict = DecodeOptions::new()
+        .with_list_limit(1)
+        .with_throw_on_limit_exceeded(true);
+    assert!(
+        decode_pairs(pairs(), &strict)
+            .unwrap_err()
+            .is_list_limit_exceeded()
+    );
+
+    let roomy = strict.with_list_limit(2);
+    assert_eq!(
+        decode_pairs(pairs(), &roomy).unwrap()["a"],
+        Value::Array(vec![Value::String("s".to_owned()), earlier["x"].clone()])
+    );
 }

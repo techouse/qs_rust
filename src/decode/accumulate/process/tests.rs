@@ -1,15 +1,141 @@
-use super::{
-    advance_token_count, process_plain_part_default, process_query_part_custom,
-    process_query_part_default, process_scanned_part_custom,
-    process_scanned_part_default_accumulator, process_scanned_part_default_with_mode,
-    update_structured_syntax_flag,
-};
+use super::{advance_token_count, update_structured_syntax_flag};
 use crate::DecodeDecoder;
 use crate::decode::flat::{DefaultAccumulator, DefaultStorageMode, FlatValues};
+use crate::decode::fold::ScanTracker;
 use crate::decode::scan::ScannedPart;
+use crate::error::DecodeError;
 use crate::internal::node::Node;
 use crate::options::{Charset, DecodeKind, DecodeOptions, Duplicates};
 use crate::value::Value;
+
+fn process_plain_part_default(
+    part: &str,
+    split_pos: Option<usize>,
+    options: &DecodeOptions,
+    values: &mut DefaultAccumulator,
+    token_count: &mut usize,
+) -> Result<(), DecodeError> {
+    let mut tracker = ScanTracker {
+        token_count: *token_count,
+        has_any_structured_syntax: false,
+        fold_log: None,
+    };
+    let result = super::process_plain_part_default(part, split_pos, options, values, &mut tracker);
+    *token_count = tracker.token_count;
+    result
+}
+
+fn process_scanned_part_default_accumulator(
+    part: ScannedPart<'_>,
+    effective_charset: Charset,
+    options: &DecodeOptions,
+    values: &mut DefaultAccumulator,
+    token_count: &mut usize,
+    has_any_structured_syntax: &mut bool,
+) -> Result<(), DecodeError> {
+    let mut tracker = ScanTracker {
+        token_count: *token_count,
+        has_any_structured_syntax: *has_any_structured_syntax,
+        fold_log: None,
+    };
+    let result = super::process_scanned_part_default_accumulator(
+        part,
+        effective_charset,
+        options,
+        values,
+        &mut tracker,
+    );
+    *token_count = tracker.token_count;
+    *has_any_structured_syntax = tracker.has_any_structured_syntax;
+    result
+}
+
+fn process_scanned_part_default_with_mode(
+    part: ScannedPart<'_>,
+    effective_charset: Charset,
+    options: &DecodeOptions,
+    values: &mut FlatValues,
+    token_count: &mut usize,
+    has_any_structured_syntax: &mut bool,
+    mode: DefaultStorageMode,
+) -> Result<(), DecodeError> {
+    let mut tracker = ScanTracker {
+        token_count: *token_count,
+        has_any_structured_syntax: *has_any_structured_syntax,
+        fold_log: None,
+    };
+    let result = super::process_scanned_part_default_with_mode(
+        part,
+        effective_charset,
+        options,
+        values,
+        &mut tracker,
+        mode,
+    );
+    *token_count = tracker.token_count;
+    *has_any_structured_syntax = tracker.has_any_structured_syntax;
+    result
+}
+
+fn process_query_part_default(
+    part: &str,
+    effective_charset: Charset,
+    options: &DecodeOptions,
+    values: &mut FlatValues,
+    token_count: &mut usize,
+    has_any_structured_syntax: &mut bool,
+) -> Result<(), DecodeError> {
+    let mut tracker = ScanTracker {
+        token_count: *token_count,
+        has_any_structured_syntax: *has_any_structured_syntax,
+        fold_log: None,
+    };
+    let result =
+        super::process_query_part_default(part, effective_charset, options, values, &mut tracker);
+    *token_count = tracker.token_count;
+    *has_any_structured_syntax = tracker.has_any_structured_syntax;
+    result
+}
+
+fn process_query_part_custom(
+    part: &str,
+    effective_charset: Charset,
+    options: &DecodeOptions,
+    values: &mut FlatValues,
+    token_count: &mut usize,
+    has_any_structured_syntax: &mut bool,
+) -> Result<(), DecodeError> {
+    let mut tracker = ScanTracker {
+        token_count: *token_count,
+        has_any_structured_syntax: *has_any_structured_syntax,
+        fold_log: None,
+    };
+    let result =
+        super::process_query_part_custom(part, effective_charset, options, values, &mut tracker);
+    *token_count = tracker.token_count;
+    *has_any_structured_syntax = tracker.has_any_structured_syntax;
+    result
+}
+
+fn process_scanned_part_custom(
+    part: ScannedPart<'_>,
+    effective_charset: Charset,
+    options: &DecodeOptions,
+    values: &mut FlatValues,
+    token_count: &mut usize,
+    has_any_structured_syntax: &mut bool,
+) -> Result<(), DecodeError> {
+    let mut tracker = ScanTracker {
+        token_count: *token_count,
+        has_any_structured_syntax: *has_any_structured_syntax,
+        fold_log: None,
+    };
+    let result =
+        super::process_scanned_part_custom(part, effective_charset, options, values, &mut tracker);
+    *token_count = tracker.token_count;
+    *has_any_structured_syntax = tracker.has_any_structured_syntax;
+    result
+}
 
 fn scalar(value: &str) -> Value {
     Value::String(value.to_owned())
@@ -850,4 +976,62 @@ fn duplicates_first_validates_incoming_comma_groups_across_all_five_process_path
     )
     .unwrap_err();
     assert!(err.is_list_limit_exceeded());
+}
+
+#[test]
+fn prefer_concrete_mode_tracks_fold_log_on_vacant_occupied_and_promoted_entries() {
+    let options = DecodeOptions::new().with_comma(true).with_list_limit(1);
+    let mut values = FlatValues::Concrete(Default::default());
+    let mut tracker = ScanTracker::new(true);
+
+    super::process_scanned_part_default_with_mode(
+        ScannedPart::new("a=1"),
+        Charset::Utf8,
+        &options,
+        &mut values,
+        &mut tracker,
+        DefaultStorageMode::PreferConcrete,
+    )
+    .unwrap();
+    super::process_scanned_part_default_with_mode(
+        ScannedPart::new("a[]=2"),
+        Charset::Utf8,
+        &options,
+        &mut values,
+        &mut tracker,
+        DefaultStorageMode::PreferConcrete,
+    )
+    .unwrap();
+    super::process_scanned_part_default_with_mode(
+        ScannedPart::new("b=x,y"),
+        Charset::Utf8,
+        &options,
+        &mut values,
+        &mut tracker,
+        DefaultStorageMode::PreferConcrete,
+    )
+    .unwrap();
+    assert!(tracker.fold_log.as_ref().is_some_and(|log| log.has_pair()));
+
+    let mut dup_values = FlatValues::Concrete(Default::default());
+    let mut dup_tracker = ScanTracker::new(true);
+    super::process_scanned_part_default_with_mode(
+        ScannedPart::new("a=1"),
+        Charset::Utf8,
+        &options,
+        &mut dup_values,
+        &mut dup_tracker,
+        DefaultStorageMode::PreferConcrete,
+    )
+    .unwrap();
+    super::process_scanned_part_default_with_mode(
+        ScannedPart::new("a=2"),
+        Charset::Utf8,
+        &options,
+        &mut dup_values,
+        &mut dup_tracker,
+        DefaultStorageMode::PreferConcrete,
+    )
+    .unwrap();
+    assert!(!dup_tracker.fold_log.as_ref().unwrap().has_pair());
 }
