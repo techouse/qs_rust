@@ -13,7 +13,7 @@ Concise, project-specific guidance for AI coding agents working on this repo. Fo
 - Core implementation modules:
   - `src/decode.rs`: public decode façade; implementation lives under `src/decode/`
   - `src/encode.rs`: public encode façade; implementation lives under `src/encode/`
-  - `src/merge.rs` and `src/compact.rs`: shared structural normalization and overflow/list handling
+  - `src/merge/` and `src/compact.rs`: shared structural normalization and overflow/list handling
   - `src/structured_scan.rs` and `src/key_path.rs`: internal scanners/builders for hot paths
   - `src/options.rs`: public options façade; concrete option/callback types live under `src/options/`
 - Internal tooling:
@@ -64,7 +64,7 @@ Concise, project-specific guidance for AI coding agents working on this repo. Fo
   - README examples
   - tests
   - `docs/divergences.md` when the change is an intentional Node-vs-port policy choice
-- Keep merge/overflow behavior inside `src/merge.rs` and compaction behavior inside `src/compact.rs`; do not duplicate those rules ad hoc in decode/encode.
+- Keep merge/overflow behavior inside `src/merge/` and compaction behavior inside `src/compact.rs`; do not duplicate those rules ad hoc in decode/encode.
 - For new sibling-port-style hooks, prefer explicit Rust wrappers (`FunctionFilter`, `TemporalSerializer`, etc.) over ad hoc closures embedded into unrelated structs.
 - Do not change `decode_pairs` semantics just to match raw query-string behavior.
 
