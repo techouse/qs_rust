@@ -28,7 +28,7 @@ pub(crate) fn split_key_into_segments(
 
     let mut segments = Vec::new();
     let first = key.find('[');
-    let parent = first.map_or_else(|| key.as_str(), |index| &key[..index]);
+    let parent = first.map_or(key.as_str(), |index| &key[..index]);
     if !parent.is_empty() {
         segments.push(parent.to_owned());
     }
